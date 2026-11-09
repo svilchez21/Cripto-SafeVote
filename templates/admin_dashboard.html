@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row">
+    <div class="col-md-12">
+        <!-- Cabecera y botón de acción administrativa -->
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <h2>Panel del Administrador - Recuento y Auditoría</h2>
+            <form action="{{ url_for('new_election_process') }}" method="POST" onsubmit="return confirm('¿Estás seguro de iniciar un nuevo proceso electoral? Se borrarán todos los votos actuales y se incrementará la ronda.');">
+                <button type="submit" class="btn btn-danger">
+                    🔄 Nuevo Proceso Electoral
+                </button>
+            </form>
+        </div>
+
+        <div class="card shadow">
+            <div class="card-body">
+                <div class="table-responsive">
+                    <table class="table table-bordered table-striped align-middle">
+                        <thead class="table-dark">
+                            <tr>
+                                <th>Usuario Votante</th>
+                                <th>Voto Descifrado</th>
+                                <th>Algoritmo / Longitud</th>
+                                <th>Estado de Verificación / Log</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% if votes %}
+                                {% for v in votes %}
+                                    <tr>
+                                        <td><strong>{{ v.username }}</strong></td>
+                                        <td>{{ v.vote }}</td>
+                                        <td><code>{{ v.algorithm }}</code> ({{ v.key_length }})</td>
+                                        <td>
+                                            {% if v.status == 'Firma verificada' %}
+                                                <span class="badge bg-success">{{ v.status }}</span>
+                                            {% else %}
+                                                <span class="badge bg-danger">{{ v.status }}</span>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            {% else %}
+                                <tr>
+                                    <td colspan="4" class="text-center">No hay votos registrados todavía.</td>
+                                </tr>
+                            {% endif %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8">
+        <div class="card shadow">
+            <div class="card-body">
+                <h2 class="card-title mb-4">Panel del Votante</h2>
+                {% if already_voted %}
+                    <div class="alert alert-info">Ya has emitido tu voto en este proceso electoral. Tu voto fue encriptado y firmado con éxito.</div>
+                {% else %}
+                    <form method="POST">
+                        <h4 class="mb-3">1: Votación a Delegado</h4>
+                        <h5 class="mb-3">2: Candidatos</h5>
+                        <ul class="list-group mb-3">
+                            <li class="list-group-item">Candidato A</li>
+                            <li class="list-group-item">Candidato B</li>
+                            <li class="list-group-item">Candidato C</li>
+                        </ul>
+                        
+                        <div class="mb-3">
+                            <label class="form-label"><strong>3: Seleccione su Voto</strong></label>
+                            <select name="candidate" class="form-select" required>
+                                <option value="" disabled selected>Elija un candidato...</option>
+                                <option value="candidato A">Candidato A</option>
+                                <option value="candidato B">Candidato B</option>
+                                <option value="candidato C">Candidato C</option>
+                            </select>
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-lg w-100">Encriptar, Firmar y OK</button>
+                    </form>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

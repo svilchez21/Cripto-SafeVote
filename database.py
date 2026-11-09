@@ -1,0 +1,79 @@
+# database.py - En este archivo se definen las tablas que se usarán como base de datos en SQLLite
+import sqlite3
+import os
+
+def init_databases():
+    """Inicializa las 4 bases de datos SQLite requeridas con sus índices y tablas."""
+
+    # 1. Base de datos de Autenticación
+    with sqlite3.connect("auth.db") as conn_auth:
+        conn_auth.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            username TEXT PRIMARY KEY, 
+            salt_login TEXT NOT NULL,   -- Sal aleatoria de 16 bytes codificada en hexadecimal (única por usuario)
+            kdf_hash TEXT NOT NULL,     -- KDF(salt_login||password)
+            rol TEXT NOT NULL           -- "votante" o "admin"
+        );
+        """)
+        conn_auth.execute("CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);")
+    # TODO en algun lugar de la app debe haber una manera de poder registrarse como usuario al principio
+    # TODO en algun lugar de la app debe añadirse el admin ya que solo puede estar ese admin.
+    
+    # 2. Base de datos de Configuración Electoral (Ronda Activa)
+    with sqlite3.connect("config.db") as conn_cfg:
+        conn_cfg.execute("""
+            CREATE TABLE IF NOT EXISTS election_config (
+                key TEXT PRIMARY KEY, -- es una tabla que solo tiene un registro y es el numero de la convocatoria de votación global.
+                value TEXT
+            )
+        """)
+        # Insertar valor por defecto solo si no existe ya el registro
+        conn_cfg.execute("""
+            INSERT OR IGNORE INTO election_config (key, value) 
+            VALUES ('election_round', '1')
+        """)
+        
+
+    # 3. Base de datos de Claves Públicas
+    with sqlite3.connect("public_keys.db") as conn_pub:
+        conn_pub.execute("""
+        CREATE TABLE IF NOT EXISTS user_public_keys (
+            username TEXT PRIMARY KEY, 
+            public_key_pem TEXT NOT NULL,   -- Clave pública serializada en texto plano ("-----BEGIN PUBLIC KEY-----")
+            algorithm TEXT NOT NULL,        -- Algoritmo asimétrico utilizado (Ej: "RSA-2048", "Ed25519", "SECP256R1")
+            FOREIGN KEY (username) REFERENCES users(username)
+        );
+        """)
+        conn_pub.execute("CREATE INDEX IF NOT EXISTS idx_pubkeys_user ON user_public_keys(username);")
+
+    # 4. Base de datos de Claves Privadas
+    with sqlite3.connect("private_keys.db") as conn_priv:
+        conn_priv.execute("""
+        CREATE TABLE IF NOT EXISTS user_private_keys (
+            username TEXT PRIMARY KEY,
+            encrypted_private_key_pem TEXT NOT NULL,    -- Clave privada cifrada serializada ("-----BEGIN ENCRYPTED PRIVATE KEY-----")
+            algorithm TEXT NOT NULL,                    -- Algoritmo asimétrico utilizado (Ej: "RSA-2048", "Ed25519")
+            FOREIGN KEY (username) REFERENCES users(username)
+        );
+        """)
+        conn_priv.execute("CREATE INDEX IF NOT EXISTS idx_privkeys_user ON user_private_keys(username);")
+
+    # 5. Base de datos de Votos
+    with sqlite3.connect("votes.db") as conn_votes:
+        conn_votes.execute("""
+        CREATE TABLE IF NOT EXISTS user_encrypted_votes_signed_votes (
+            -- Nota: para evitar replay attacks en que un atacante pueda usar un cifrado antiguo, al cifrar se incluye un timestamp. El admin deberá comprobar que no han transcurrido más de 15min.
+            username TEXT PRIMARY KEY,             -- Votante (garantiza un único voto por usuario). 
+            encrypted_vote TEXT NOT NULL,          -- E_k(voto)
+            vote_signature TEXT NOT NULL,          -- Firma_votante(E_k(voto))
+            encrypted_session_key TEXT NOT NULL,   -- E_kpubadmin(k)
+            session_key_signature TEXT NOT NULL,   -- Firma_votante(E_kpubadmin(k))
+            aad TEXT NOT NULL,                     -- Guardamos el AAD en texto plano aquí
+            FOREIGN KEY (username) REFERENCES users(username)
+        );
+        """)
+
+    print("Las bases de datos fueron creadas correctamente.")
+
+if __name__ == "__main__":
+    init_databases()
