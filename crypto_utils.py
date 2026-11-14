@@ -8,8 +8,10 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-ITERATIONS = 600_000  # Estándar OWASP para PBKDF2-HMAC-SHA256
+ITERATIONS = 600_000  # Estándar OWASP para PBKDF2-HMAC-SHA256 (evitar
+# ataques fuerza bruta)
 DATE_TIME_FORMAT = "%Y-%m-%d %H:%M:%S" # Formato estándar para fecha, horas, minutos y segundos
+MAX_VOTE_AGE= 5 # Ventana máxima de validez para evitar Replay Attacks
 
 def generate_salt():
     """Genera un salt aleatorio de 16 bytes."""
@@ -23,11 +25,15 @@ def hash_password(password: str, salt: bytes) -> str:
         salt=salt,
         iterations=ITERATIONS,
     )
-    key_bytes = kdf.derive(password.encode('utf-8'))
-    return base64.b64encode(key_bytes).decode('utf-8')
+    key_bytes = kdf.derive(password.encode('utf-8')) # Convierte la
+    # contraseña a bytes y ejecuta las 600.000 iteraciones para obtener los
+    # bytes derivados.
+    return base64.b64encode(key_bytes).decode('utf-8') #Codifica los bytes
+    # en Base64 para guardarlo como texto plano en auth.db.
 
 def verify_password(stored_hash: str, password: str, salt: bytes) -> bool:
     """Verifica una contraseña de forma segura."""
+    # Reconstruye la instancia de PBKDF2HMAC con la misma sal e iteraciones
     try:
         kdf_verifier = PBKDF2HMAC(
             algorithm=hashes.SHA256(),
@@ -46,7 +52,8 @@ def generate_rsa_keypair(user_password: str):
         public_exponent=65537,
         key_size=2048
     )
-    public_key = private_key.public_key()
+    public_key = private_key.public_key() #Obtiene la clave pública
+    # matemáticamente vinculada a esa clave privada
     
     # Serializar clave pública PEM
     pem_public = public_key.public_bytes(
@@ -87,8 +94,11 @@ def encrypt_vote(vote_text: str, admin_public_key_pem: str, voter_private_key, e
     data = vote_text.encode('utf-8')
 
     
-    # 2. Generar clave de sesión AES-128
-    session_key = AESGCM.generate_key(bit_length=128)
+    # 2. Generar clave de sesión AES-256
+    #AES-256 es el estándar exigido por agencias como la NSA (algoritmos
+    # CNSA) para proteger información gubernamental clasificada como "TopSecret".
+    #--> maximizar el margen de seguridad de los votos frente a ataques de fuerza bruta futuros
+    session_key = AESGCM.generate_key(bit_length=256)
     aesgcm = AESGCM(session_key)
     nonce = os.urandom(12)
     
@@ -135,12 +145,30 @@ def encrypt_vote(vote_text: str, admin_public_key_pem: str, voter_private_key, e
         aad_string # el timestamp ya que es el AAD y debe ser guardado en la bd
     )
 
-def decrypt_vote(encrypted_vote_b64: str, encrypted_session_key_b64: str, aad_read: str, admin_private_key) -> str:
+def decrypt_vote(encrypted_vote_b64: str, encrypted_session_key_b64: str,
+                 aad_read: str, admin_private_key, current_round: str) -> str:
     """
     - Descifra la clave de sesión usando la clave privada del admin, extrae el nonce y el ciphertext del voto.
     - Descifra el voto de forma directa usando el timestamp almacenado en texto plano (AAD)
     valida que el voto se haya emitido en los últimos 5 minutos por segundos. Esto es una decisión que hemos tomado como protección frente a Replay Attacks.
     """
+    #1. Protección contra Replay attacks --> validación timestamp
+    try:
+        round_part, timestamp_str = aad_read.split("|")
+
+        # Evita que inyecten un voto de una votación pasada
+        if round_part != f"round_{current_round}":
+            raise ValueError("Replay Attack: El voto pertenece a una ronda electoral pasada.")
+
+        # Evita que reenvíen un voto capturado si han pasado más de 5 minutos
+        vote_time = datetime.strptime(timestamp_str, DATE_TIME_FORMAT)
+        if datetime.now() - vote_time > timedelta(minutes=MAX_VOTE_AGE):
+            raise ValueError("Replay Attack: El voto supera los 5 minutos de validez.")
+
+    except ValueError as ve:
+        raise ve
+    except Exception:
+        raise ValueError("Formato de AAD inválido o corrupto.")
 
     enc_vote_bytes = base64.b64decode(encrypted_vote_b64)
     enc_sessionkey_bytes = base64.b64decode(encrypted_session_key_b64)

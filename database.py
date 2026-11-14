@@ -17,7 +17,10 @@ def init_databases():
         """)
         conn_auth.execute("CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);")
     # TODO en algun lugar de la app debe haber una manera de poder registrarse como usuario al principio
+    #^^^implementado mediante la ruta @app.route('/register') en app.py y su
+    # vista register.html
     # TODO en algun lugar de la app debe añadirse el admin ya que solo puede estar ese admin.
+    # ^^^automatizado en app.py dentro de la función seed_default_users()
     
     # 2. Base de datos de Configuración Electoral (Ronda Activa)
     with sqlite3.connect("config.db") as conn_cfg:
@@ -62,7 +65,7 @@ def init_databases():
     with sqlite3.connect("votes.db") as conn_votes:
         conn_votes.execute("""
         CREATE TABLE IF NOT EXISTS user_encrypted_votes_signed_votes (
-            -- Nota: para evitar replay attacks en que un atacante pueda usar un cifrado antiguo, al cifrar se incluye un timestamp. El admin deberá comprobar que no han transcurrido más de 15min.
+            -- Nota: para evitar replay attacks en que un atacante pueda usar un cifrado antiguo, al cifrar se incluye un timestamp. El admin deberá comprobar que no han transcurrido más de 5min.
             username TEXT PRIMARY KEY,             -- Votante (garantiza un único voto por usuario). 
             encrypted_vote TEXT NOT NULL,          -- E_k(voto)
             vote_signature TEXT NOT NULL,          -- Firma_votante(E_k(voto))

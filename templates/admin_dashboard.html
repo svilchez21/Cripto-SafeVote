@@ -12,6 +12,32 @@
             </form>
         </div>
 
+        <!-- --- NUEVO: Tarjeta de Recuento Oficial y Acta Firmada --- -->
+        {% if acta_firmada %}
+        <div class="card shadow mb-4 border-success">
+            <div class="card-header bg-success text-white">
+                <h5 class="mb-0">Acta de Recuento Oficial (Ronda Actual)</h5>
+            </div>
+            <div class="card-body">
+                <ul class="list-group mb-3">
+                    {% for candidato, votos_count in tally.items() %}
+                        <li class="list-group-item d-flex justify-content-between align-items-center">
+                            {{ candidato }}
+                            <span class="badge bg-primary rounded-pill">{{ votos_count }} votos</span>
+                        </li>
+                    {% endfor %}
+                </ul>
+                <div class="alert alert-secondary mb-0">
+                    <strong>Firma Digital del Administrador (RSA-PSS):</strong><br>
+                    <small style="word-wrap: break-word; font-family: monospace;">{{ acta_firmada }}</small>
+                    <hr>
+                    <small>Cadena consolidada firmada: <code>{{ tally_str }}</code></small>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+        <!-- --------------------------------------------------------- -->
+
         <div class="card shadow">
             <div class="card-body">
                 <div class="table-responsive">

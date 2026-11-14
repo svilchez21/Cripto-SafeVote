@@ -1,35 +1,52 @@
 # app.py - Es el puente entre la interfaz visual (las plantillas HTML), 
 # la lógica de negocio, las bases de datos SQLite y las operaciones 
 # criptográficas avanzadas.
-import sqlite3
-import base64
-from flask import Flask, render_template, request, redirect, url_for, session, flash
-from database import init_databases
-from crypto_utils import (
-    generate_salt, 
-    hash_password, 
-    verify_password, 
-    generate_rsa_keypair, 
-    load_private_key_from_pem, 
+import os
+import re
+import json
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding
+import sqlite3 #conecta con los archivos de base de datos SQLite
+import base64 #codificar datos binarios en texto legibe + viceversa
+from flask import (Flask, render_template, request, redirect, url_for,
+                   session, flash) #Para instanciar la aplicación web,
+# + renderizar HTML de la carpeta templates/, redirigir al usuario a otras
+# páginas/rutas...
+from database import init_databases #
+from crypto_utils import ( #Importa las funciones criptográficas de apoyo (
+    # KDF, generación RSA, cifrado/descifrado AES-GCM, verificación de firmas, etc.).
+    generate_salt,
+    hash_password,
+    verify_password,
+    generate_rsa_keypair,
+    load_private_key_from_pem,
     load_public_key_from_pem, 
-    encrypt_vote, 
+    encrypt_vote,
     decrypt_vote,
     verify_voter_signature,        
     verify_session_key_signature    
 )
 
-app = Flask(__name__)
+app = Flask(__name__) #Crea la instancia principal del servidor web Flask.
+
 # TODO verificar esto (esta explicación me la ha dado Gemini pero no me termino de fiar de que esto esté haciendo algo) 
 # secret_key se usa para tomar el HMAC de la cookie de un usuario. garantiza que el usuario 
 # no pueda manipular el contenido de la sesión (por ejemplo, cambiar su rol de "votante" a 
 # "admin" en el navegador) porque, si lo hace, la firma matemática dejará de ser válida y 
 # Flask invalidará la sesión automáticamente.
-app.secret_key = "clave_secreta_super_segura_para_flask"
+
+#Una clave segura no puede ser una/s palabras predecibles:
+# Genera una clave aleatoria de 24 bytes (192 bits) criptográficamente segura
+# cada vez que se arranca el servidor Flask.
+app.secret_key = os.urandom(24)
+#app.secret_key = "clave_secreta_super_segura_para_flask" <<-- anterior
 
 # Inicializar bases de datos al arrancar la app
-init_databases()
+init_databases() #garantiza que bases de datos SQLite y sus tablas estén creadas
 
 def get_current_election_round() -> str:
+    """ Se conecta a config.db, consulta cuál es la ronda electoral activa (
+    ej. "1", "2") y la devuelve. Si no existe registro, devuelve "1" """
     with sqlite3.connect("config.db") as conn:
         cur = conn.cursor()
         cur.execute("SELECT value FROM election_config WHERE key = 'election_round'")
@@ -77,14 +94,17 @@ def seed_default_users():
             conn_priv.commit()
             print("[LOG] Usuarios por defecto (Admin y 5 votantes) creados con éxito.")
 
-seed_default_users()
+seed_default_users() #(llamada al final): Se ejecuta al arrancar para
+# rellenar la base de datos si está vacía.
 
-@app.route('/')
+#Enrutamiento básico (Raíz /)
+@app.route('/') #Captura llegada a la raíz de la web
 def index():
     if 'username' in session:
         return redirect(url_for('admin_dashboard' if session['rol'] == 'admin' else 'voter_dashboard'))
     return redirect(url_for('login'))
 
+#Inicio de Sesión (/login)
 @app.route('/login', methods=['GET', 'POST'])
 def login():
     """
@@ -113,6 +133,7 @@ def login():
             
     return render_template('login.html')
 
+#Registro de Nuevos Votantes (/register)
 @app.route('/register', methods=['GET', 'POST'])
 def register():
     """
@@ -128,6 +149,30 @@ def register():
         if not username or not password:
             flash("Todos los campos son obligatorios.", "warning")
             return redirect(url_for('register'))
+
+        # Validación de contraseña robusta (Mínimo 8 caracteres, 1 mayúscula, 1 número, 1 símbolo)
+        #Aseguramos que los usuarios hacen contraseñas minimamente seguras
+        #--> la contraseña en este sistema también cifra la clave privada
+        # RSA del usuario; se intenta que romper el cifrado sea
+        # matematicamente imposible
+        patron_password = r"^(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$"
+        if not re.match(patron_password, password):
+            #El Regex garantiza que la contraseña tenga suficiente entropía
+            # (caos) para resistir estos ataques.
+            flash(
+                "La contraseña debe tener al menos 8 caracteres, una mayúscula, un número y un símbolo especial (@$!%*?&).",
+                "danger")
+            return redirect(url_for('register'))
+
+        #COMO FUNCIONA EL REGEX PARA AYUDAR CONTRA FUERZA BRUTA??
+        #Si el atacante tiene que probar todas las combinaciones posibles de
+        # una contraseña robusta de 8 o más caracteres (hablamos de billones
+        # de combinaciones) y, además, su ordenador tiene que detenerse a
+        # ejecutar las 600.000 iteraciones matemáticas de PBKDF2 para cada
+        # intento individual, el tiempo estimado para encontrar la correcta
+        # pasa de unas horas a miles o millones de años. El coste de
+        # electricidad y hardware supera cualquier beneficio, haciendo que
+        # romper el cifrado sea inviable en el mundo real.
             
         with sqlite3.connect("auth.db") as conn:
             cursor = conn.cursor()
@@ -156,6 +201,7 @@ def register():
         
     return render_template('register.html')
 
+#Panel del Votante y Emisión del Voto (/voter)
 @app.route('/voter', methods=['GET', 'POST'])
 def voter_dashboard():
     """
@@ -227,6 +273,7 @@ def voter_dashboard():
     
     return redirect(url_for('login'))
 
+#Panel del Administrador y Recuento (/admin)
 @app.route('/admin')
 def admin_dashboard():
     """
@@ -235,6 +282,12 @@ def admin_dashboard():
     """
     if 'username' in session and session.get('rol') == 'admin':
         votes_processed = []
+
+        # --- NUEVO: Diccionario para el recuento oficial y variables del acta ---
+        tally_results = {"Candidato A": 0, "Candidato B": 0, "Candidato C": 0}
+        acta_firmada_b64 = None
+        tally_str = "{}"
+
         try:
             # 1. Cargar y descifrar la clave privada del admin para descifrar las claves de sesión
             with sqlite3.connect("private_keys.db") as conn_priv:
@@ -242,7 +295,10 @@ def admin_dashboard():
                 cur.execute("SELECT encrypted_private_key_pem FROM user_private_keys WHERE username = 'admin'")
                 admin_priv_pem = cur.fetchone()[0]
                 admin_private_key = load_private_key_from_pem(admin_priv_pem, session['password'])
-                
+
+            # --- NUEVO: Obtener la ronda actual antes de procesar los votos ---
+            current_round = get_current_election_round()
+
             # 2. Obtener todos los votos registrados
             with sqlite3.connect("votes.db") as conn_v:
                 cur_v = conn_v.cursor()
@@ -279,10 +335,22 @@ def admin_dashboard():
                     # 5. Verificar firma del votante sobre el voto cifrado
                     if not verify_voter_signature(voter_pub_key, encrypted_vote_b64, vote_signature_b64):
                         raise Exception("Firma de voto inválida")
-                    
+
                     # 6. Descifrar voto y validar ventana de tiempo
-                    decrypted_vote = decrypt_vote(encrypted_vote_b64, encrypted_session_key_b64, aad_str, admin_private_key)
+                    # --- MODIFICADO: Inyectamos current_round ---
+                    decrypted_vote = decrypt_vote(
+                        encrypted_vote_b64,
+                        encrypted_session_key_b64,
+                        aad_str,
+                        admin_private_key,
+                        current_round
+                    )
                     status_message = "Firma verificada"
+
+                    # --- NUEVO: Sumar al recuento si el voto es válido y no fue alterado ---
+                    for candidato in tally_results.keys():
+                        if candidato.lower() in decrypted_vote.lower():
+                            tally_results[candidato] += 1
                     
                 except ValueError as ve:
                     # Captura explícita de errores de expiración (> 5 min) o manipulación de AAD
@@ -297,13 +365,34 @@ def admin_dashboard():
                     'algorithm': algorithm,
                     'key_length': key_length
                 })
+            # --- NUEVO: Firmar digitalmente el acta de recuento oficial (Solo si hay votos) ---
+            tally_str = json.dumps(tally_results, sort_keys=True)
+            if rows:
+                tally_signature = admin_private_key.sign(
+                    tally_str.encode('utf-8'),
+                    padding.PSS(mgf=padding.MGF1(hashes.SHA256()),
+                                salt_length=padding.PSS.MAX_LENGTH),
+                    hashes.SHA256()
+                )
+                acta_firmada_b64 = base64.b64encode(
+                    tally_signature).decode('utf-8')
+
         except Exception as e:
-            flash(f"Error procesando los votos en el panel de administración: {str(e)}", "danger")
-            
-        return render_template('admin_dashboard.html', votes=votes_processed)
-    
+        flash(
+            f"Error procesando los votos en el panel de administración: {str(e)}",
+            "danger")
+
+        # --- MODIFICADO: Enviar el recuento y la firma a la plantilla HTML ---
+        return render_template('admin_dashboard.html',
+                               votes=votes_processed,
+                               tally=tally_results,
+                               acta_firmada=acta_firmada_b64,
+                               tally_str=tally_str)
+
     return redirect(url_for('login'))
 
+#Reinicio de Proceso Electoral (/admin/new_election) y Cierre de Sesión (
+# /logout)
 @app.route('/admin/new_election', methods=['POST'])
 def new_election_process():
     """
