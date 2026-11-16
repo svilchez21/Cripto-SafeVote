@@ -12,27 +12,21 @@
             </form>
         </div>
 
-        <!-- --- NUEVO: Tarjeta de Recuento Oficial y Acta Firmada --- -->
-        {% if acta_firmada %}
+        <!-- --- Tarjeta de Recuento Oficial (Limpia) --- -->
+        {% if tally %}
         <div class="card shadow mb-4 border-success">
             <div class="card-header bg-success text-white">
                 <h5 class="mb-0">Acta de Recuento Oficial (Ronda Actual)</h5>
             </div>
             <div class="card-body">
-                <ul class="list-group mb-3">
+                <ul class="list-group mb-0">
                     {% for candidato, votos_count in tally.items() %}
                         <li class="list-group-item d-flex justify-content-between align-items-center">
-                            {{ candidato }}
+                            {{ candidato | title }}
                             <span class="badge bg-primary rounded-pill">{{ votos_count }} votos</span>
                         </li>
                     {% endfor %}
                 </ul>
-                <div class="alert alert-secondary mb-0">
-                    <strong>Firma Digital del Administrador (RSA-PSS):</strong><br>
-                    <small style="word-wrap: break-word; font-family: monospace;">{{ acta_firmada }}</small>
-                    <hr>
-                    <small>Cadena consolidada firmada: <code>{{ tally_str }}</code></small>
-                </div>
             </div>
         </div>
         {% endif %}
@@ -45,6 +39,7 @@
                         <thead class="table-dark">
                             <tr>
                                 <th>Usuario Votante</th>
+                                <th>Fecha y Hora (Emisión)</th>
                                 <th>Voto Descifrado</th>
                                 <th>Algoritmo / Longitud</th>
                                 <th>Estado de Verificación / Log</th>
@@ -55,6 +50,7 @@
                                 {% for v in votes %}
                                     <tr>
                                         <td><strong>{{ v.username }}</strong></td>
+                                        <td><span class="text-muted"><small>{{ v.timestamp }}</small></span></td>
                                         <td>{{ v.vote }}</td>
                                         <td><code>{{ v.algorithm }}</code> ({{ v.key_length }})</td>
                                         <td>
@@ -68,7 +64,7 @@
                                 {% endfor %}
                             {% else %}
                                 <tr>
-                                    <td colspan="4" class="text-center">No hay votos registrados todavía.</td>
+                                    <td colspan="5" class="text-center">No hay votos registrados todavía.</td>
                                 </tr>
                             {% endif %}
                         </tbody>
