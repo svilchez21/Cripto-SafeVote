@@ -12,7 +12,7 @@ def init_databases():
             username TEXT PRIMARY KEY, 
             salt_login TEXT NOT NULL,   -- Sal aleatoria de 16 bytes codificada en hexadecimal (única por usuario)
             kdf_hash TEXT NOT NULL,     -- KDF(salt_login||password)
-            rol TEXT NOT NULL           -- "votante" o "admin"
+            rol TEXT NOT NULL           -- "votante" o "admin"      ASK: Esto debemos protegerlo de alguna manera? Para que nadie que robe la bd se pueda hacer pasar por admin?
         );
         """)
         conn_auth.execute("CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);")
@@ -43,7 +43,7 @@ def init_databases():
         CREATE TABLE IF NOT EXISTS user_public_keys (
             username TEXT PRIMARY KEY, 
             public_key_pem TEXT NOT NULL,   -- Clave pública serializada en texto plano ("-----BEGIN PUBLIC KEY-----")
-            algorithm TEXT NOT NULL,        -- Algoritmo asimétrico utilizado (Ej: "RSA-2048", "Ed25519", "SECP256R1")
+            algorithm TEXT NOT NULL,        -- Algoritmo asimétrico utilizado (Ej: "RSA-2048")
             FOREIGN KEY (username) REFERENCES users(username)
         );
         """)
@@ -55,7 +55,7 @@ def init_databases():
         CREATE TABLE IF NOT EXISTS user_private_keys (
             username TEXT PRIMARY KEY,
             encrypted_private_key_pem TEXT NOT NULL,    -- Clave privada cifrada serializada ("-----BEGIN ENCRYPTED PRIVATE KEY-----")
-            algorithm TEXT NOT NULL,                    -- Algoritmo asimétrico utilizado (Ej: "RSA-2048", "Ed25519")
+            algorithm TEXT NOT NULL,                    -- Algoritmo asimétrico utilizado (Ej: "RSA-2048")
             FOREIGN KEY (username) REFERENCES users(username)
         );
         """)
@@ -65,13 +65,13 @@ def init_databases():
     with sqlite3.connect("votes.db") as conn_votes:
         conn_votes.execute("""
         CREATE TABLE IF NOT EXISTS user_encrypted_votes_signed_votes (
-            -- Nota: para evitar replay attacks en que un atacante pueda usar un cifrado antiguo, al cifrar se incluye un timestamp. El admin deberá comprobar que no han transcurrido más de 5min.
+            -- Nota: para evitar replay attacks en que un atacante pueda usar un voto cifrado antiguo (ej de otras rondas de votación), al cifrar se incluye un timestamp. El admin deberá comprobar que no han transcurrido más de 5min.
             username TEXT PRIMARY KEY,             -- Votante (garantiza un único voto por usuario). 
             encrypted_vote TEXT NOT NULL,          -- E_k(voto)
             vote_signature TEXT NOT NULL,          -- Firma_votante(E_k(voto))
             encrypted_session_key TEXT NOT NULL,   -- E_kpubadmin(k)
             session_key_signature TEXT NOT NULL,   -- Firma_votante(E_kpubadmin(k))
-            aad TEXT NOT NULL,                     -- Guardamos el AAD en texto plano aquí
+            aad TEXT NOT NULL,                     -- Guardamos el AAD en texto plano aquí. De formato: round_<election_round><current_time_str>
             FOREIGN KEY (username) REFERENCES users(username)
         );
         """)

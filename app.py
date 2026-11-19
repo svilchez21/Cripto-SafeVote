@@ -26,6 +26,7 @@ from crypto_utils import (  # Importa las funciones criptográficas de apoyo (
 
 app = Flask(__name__)  # Crea la instancia principal del servidor web Flask.
 
+# TODO chequear que esto es verdad?
 # secret_key se usa para tomar el HMAC de la cookie de un usuario. garantiza que el usuario
 # no pueda manipular el contenido de la sesión (por ejemplo, cambiar su rol de "votante" a
 # "admin" en el navegador) porque, si lo hace, la firma matemática dejará de ser válida y
@@ -52,10 +53,8 @@ def get_current_election_round() -> str:
 def seed_default_users():
     """
     Al arrancar el servidor web, se comprueba si las bases de datos están vacías. Si es así, ejecuta una función de inicialización para crear automáticamente:
-- Un único Administrador (admin), generando su par de claves RSA y registrando su hash de contraseña con PBKDF2 (600,000 iteraciones).
-
-- Cinco usuarios votantes de prueba (votante1 al votante5), cada uno con su respectivo par de claves RSA y credenciales seguras.
-
+    - Un único Administrador (admin), generando su par de claves RSA y registrando su hash de contraseña con PBKDF2 (600,000 iteraciones).
+    - Cinco usuarios votantes de prueba (votante1 al votante5), cada uno con su respectivo par de claves RSA.
     """
     with sqlite3.connect("auth.db") as conn_auth, \
             sqlite3.connect("public_keys.db") as conn_pub, \
@@ -72,7 +71,7 @@ def seed_default_users():
             cursor.execute("INSERT INTO users VALUES (?, ?, ?, ?)",
                            ("admin",
                             base64.b64encode(salt_admin).decode('utf-8'),
-                            hash_adm, "admin"))
+                            hash_adm, "admin")) # ASK podemos dejar un admin y usuarios por defecto? y elegir una contrasena cualquiera, o tiene que ser una app mas realista?
 
             _, pub_pem, priv_pem = generate_rsa_keypair(admin_pwd)
             conn_pub.execute("INSERT INTO user_public_keys VALUES (?, ?, ?)",
@@ -107,8 +106,6 @@ def seed_default_users():
 
 
 seed_default_users()  # (llamada al final): Se ejecuta al arrancar para
-
-
 # rellenar la base de datos si está vacía.
 
 # Enrutamiento básico (Raíz /)
@@ -220,6 +217,8 @@ def voter_dashboard():
     Si el usuario autenticado tiene el rol de votante, visualiza el formulario de votación
     para elegir a su candidato.
     """
+
+    # El proceso de emisión del voto (al pulsar el botón):
     if 'username' in session and session.get('rol') == 'votante':
         username = session['username']
 
@@ -261,6 +260,10 @@ def voter_dashboard():
                 current_election_round = get_current_election_round()
 
                 # 3. Cifrar y firmar digitalmente el voto y la clave de sesión
+                #   3.1 Se cifran:
+                #       - La clave de de sesión de forma asimétrica con la clave pública del admin (RSA-OAEP)
+                #       - El voto con clave de sesión simétrica.
+                #   3.2 Firma digitalmente tanto el voto cifrado como la clave de sesión cifrada utilizando 
                 enc_vote, v_sig, enc_skey, sk_sig, aad = encrypt_vote(
                     candidate, admin_pub_pem, voter_private_key,
                     current_election_round
@@ -331,7 +334,11 @@ def admin_dashboard():
                     _, vote_timestamp = aad_str.split("|")
                 except ValueError:
                     vote_timestamp = "Desconocido"
-
+                
+                # 3. Para cada voto registrado..  
+                #   3.1 Recupera la clave pública del votante correspondiente 
+                #   3.2 y verifica las firmas digitales de la clave de sesión cifrada y del voto cifrado. 
+                #       - Si la firma es falsa o ha sido alterada, la verificación lanza una excepción (Firma inválida al verificar).
                 with sqlite3.connect("public_keys.db") as conn_pub:
                     cur_pub = conn_pub.cursor()
                     cur_pub.execute(
@@ -407,10 +414,9 @@ def admin_dashboard():
 @app.route('/admin/new_election', methods=['POST'])
 def new_election_process():
     """
-    Ruta exclusiva del administrador para reiniciar las urnas:
-1. Incrementa el contador de la ronda electoral en config.db
-
-    2. Borra todos los registros de la tabla de votos en votes.db
+    Ruta exclusiva del administrador para inicair una nueva ronda de votación:
+    1. Incrementa el contador de la ronda electoral en config.db
+    2. Borra todos los registros de la tabla de votos en votes.db 
     """
     if 'username' in session and session.get('rol') == 'admin':
         # 1. Incrementar el contador en config.db
