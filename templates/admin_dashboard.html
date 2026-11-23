@@ -1,12 +1,113 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="row">
+<style>
+    /* Tabla neutra en negro y blanco uniforme en toda la aplicación */
+    .neutral-dark-table thead th {
+        background-color: #111827;
+        color: #ffffff;
+        border-color: #1f2937;
+    }
+    .neutral-dark-table tbody tr {
+        background-color: #ffffff;
+        color: #111827;
+    }
+    .neutral-dark-table,
+    .neutral-dark-table th,
+    .neutral-dark-table td {
+        border-color: #e5e7eb;
+    }
+</style>
+
+<div class="row justify-content-center">
     <div class="col-md-12">
-        <!-- Cabecera y botón de acción administrativa -->
+
+        <!-- INICIAR RONDA: Si no hay ronda activa, el admin configura nombre y >= 2 candidatos -->
+        {% if not election_active %}
+        <div class="row justify-content-center">
+            <div class="col-md-8">
+                <div class="card shadow">
+                    <div class="card-header bg-dark text-white">
+                        <h4 class="mb-0">Configurar Nueva Ronda de Votación</h4>
+                    </div>
+                    <div class="card-body">
+                        <form method="POST" action="{{ url_for('admin_dashboard') }}">
+                            <div class="mb-3">
+                                <label for="election_title" class="form-label"><strong>Nombre de la Ronda de Votación</strong></label>
+                                <input type="text"
+                                       class="form-control"
+                                       id="election_title"
+                                       name="election_title"
+                                       placeholder="Ej: Elección a Delegado de Clase"
+                                       required>
+                            </div>
+
+                            <label class="form-label"><strong>Candidatos (mínimo 2)</strong></label>
+                            <div id="candidates-container">
+                                <div class="input-group mb-2">
+                                    <input type="text"
+                                           class="form-control"
+                                           name="candidates[]"
+                                           placeholder="Candidato 1"
+                                           required>
+                                </div>
+                                <div class="input-group mb-2">
+                                    <input type="text"
+                                           class="form-control"
+                                           name="candidates[]"
+                                           placeholder="Candidato 2"
+                                           required>
+                                </div>
+                            </div>
+
+                            <button type="button"
+                                    class="btn btn-outline-secondary btn-sm mb-4"
+                                    onclick="addCandidateField()">
+                                + Añadir otro candidato
+                            </button>
+
+                            <button type="submit" class="btn btn-primary btn-lg w-100">
+                                Iniciar Votación
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <script>
+        // INICIAR RONDA: Añade dinámicamente más campos para candidatos opcionales
+        function addCandidateField() {
+            const container = document.getElementById("candidates-container");
+            const index = container.children.length + 1;
+
+            const wrapper = document.createElement("div");
+            wrapper.className = "input-group mb-2";
+            wrapper.innerHTML = `
+                <input type="text"
+                       class="form-control"
+                       name="candidates[]"
+                       placeholder="Candidato ${index}">
+                <button type="button"
+                        class="btn btn-outline-danger"
+                        onclick="this.parentElement.remove()">
+                    Eliminar
+                </button>
+            `;
+            container.appendChild(wrapper);
+        }
+        </script>
+
+        {% else %}
+        <!-- Cabecera y botón de acción administrativa en azul -->
         <div class="d-flex justify-content-between align-items-center mb-4">
-            <h2>Panel del Administrador - Recuento y Auditoría</h2>
+            <div>
+                <h2 class="mb-0">Panel del Administrador</h2>
+                {% if election_title %}
+                    <small class="text-muted">Ronda activa: <strong>{{ election_title }}</strong></small>
+                {% endif %}
+            </div>
             <form action="{{ url_for('new_election_process') }}" method="POST" onsubmit="return confirm('¿Estás seguro de iniciar un nuevo proceso electoral? Se borrarán todos los votos actuales y se incrementará la ronda.');">
-                <button type="submit" class="btn btn-danger">
+                <button type="submit" class="btn btn-primary">
                     🔄 Nuevo Proceso Electoral
                 </button>
             </form>
@@ -14,9 +115,9 @@
 
         <!-- --- Tarjeta de Recuento Oficial (Limpia) --- -->
         {% if tally %}
-        <div class="card shadow mb-4 border-success">
-            <div class="card-header bg-success text-white">
-                <h5 class="mb-0">Acta de Recuento Oficial (Ronda Actual)</h5>
+        <div class="card shadow mb-4">
+            <div class="card-header bg-dark text-white">
+                <h5 class="mb-0">Acta de Recuento Oficial{% if election_title %} — {{ election_title }}{% endif %}</h5>
             </div>
             <div class="card-body">
                 <ul class="list-group mb-0">
@@ -35,8 +136,8 @@
         <div class="card shadow">
             <div class="card-body">
                 <div class="table-responsive">
-                    <table class="table table-bordered table-striped align-middle">
-                        <thead class="table-dark">
+                    <table class="table table-bordered align-middle neutral-dark-table mb-0">
+                        <thead>
                             <tr>
                                 <th>Usuario Votante</th>
                                 <th>Fecha y Hora (Emisión)</th>
@@ -54,7 +155,7 @@
                                         <td>{{ v.vote }}</td>
                                         <td><code>{{ v.algorithm }}</code> ({{ v.key_length }})</td>
                                         <td>
-                                            {% if v.status == 'Firma verificada' %}
+                                            {% if v.status == 'Certificado y firmas verificados' %}
                                                 <span class="badge bg-success">{{ v.status }}</span>
                                             {% else %}
                                                 <span class="badge bg-danger">{{ v.status }}</span>
@@ -72,6 +173,8 @@
                 </div>
             </div>
         </div>
+        {% endif %}
+
     </div>
 </div>
 {% endblock %}

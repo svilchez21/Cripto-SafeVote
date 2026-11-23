@@ -1,36 +1,108 @@
 {% extends "base.html" %}
 {% block content %}
+<style>
+    /* Garantiza que las 3 secciones de la papeleta tengan exactamente la misma tipografía */
+    .voter-section-title {
+        font-family: inherit;
+        font-size: 1.05rem;
+        font-weight: 600;
+        line-height: 1.4;
+        color: #1e293b;
+        margin-bottom: 0.6rem;
+        display: block;
+    }
+</style>
+
 <div class="row justify-content-center">
     <div class="col-md-8">
+
+        <!-- INTEGRIDAD RONDA Y CANDIDATOS: Tabla resumen arriba del todo con la comprobación de firma -->
+        <div class="table-responsive mb-4">
+            <table class="table table-bordered align-middle shadow-sm bg-white">
+                <thead class="table-dark">
+                    <tr>
+                        <th>Ronda</th>
+                        <th>Nombre de la Ronda</th>
+                        <th>Candidatos</th>
+                        <th>Estado de Verificación / Firma</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>#{{ election_round }}</strong></td>
+                        <td>{{ election_title if election_active else "—" }}</td>
+                        <td>
+                            {% if election_active and candidates %}
+                                {{ candidates | join(", ") }}
+                            {% else %}
+                                —
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if sig_valid %}
+                                <span class="badge bg-success">{{ sig_status }}</span>
+                            {% else %}
+                                <span class="badge bg-danger">{{ sig_status }}</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
         <div class="card shadow">
             <div class="card-body">
                 <h2 class="card-title mb-4">Panel del Votante</h2>
-                {% if already_voted %}
-                    <div class="alert alert-info">Ya has emitido tu voto en este proceso electoral. Tu voto fue encriptado y firmado con éxito.</div>
+
+                <!-- INICIAR RONDA + INTEGRIDAD: Mensajes claros y sin ambigüedad -->
+                {% if integrity_failed %}
+                    <div class="alert alert-danger mb-0">
+                        <strong>Fallo de integridad en la ronda activa.</strong> La ronda figura como activa en la base de datos, pero la verificación de firma o del certificado ha fallado ({{ sig_status }}). Votación bloqueada por seguridad.
+                    </div>
+                {% elif not election_active %}
+                    <div class="alert alert-info mb-0">
+                        <strong>No hay ninguna ronda de votación activa.</strong> El administrador aún no ha iniciado una ronda.
+                    </div>
                 {% else %}
-                    <form method="POST">
-                        <h4 class="mb-3">1: Votación a Delegado</h4>
-                        <h5 class="mb-3">2: Candidatos</h5>
-                        <ul class="list-group mb-3">
-                            <li class="list-group-item">Candidato A</li>
-                            <li class="list-group-item">Candidato B</li>
-                            <li class="list-group-item">Candidato C</li>
-                        </ul>
-                        
-                        <div class="mb-3">
-                            <label class="form-label"><strong>3: Seleccione su Voto</strong></label>
-                            <select name="candidate" class="form-select" required>
-                                <option value="" disabled selected>Elija un candidato...</option>
-                                <option value="candidato A">Candidato A</option>
-                                <option value="candidato B">Candidato B</option>
-                                <option value="candidato C">Candidato C</option>
-                            </select>
+                    {% if already_voted %}
+                        <div class="alert alert-info mb-0">
+                            Ya has emitido tu voto en este proceso electoral. Tu voto fue encriptado y firmado con éxito.
                         </div>
-                        <button type="submit" class="btn btn-primary btn-lg w-100">Encriptar, Firmar y OK</button>
-                    </form>
+                    {% else %}
+                        <form method="POST">
+                            <!-- 1: Nombre de la ronda -->
+                            <div class="mb-3">
+                                <p class="voter-section-title">1: {{ election_title }}</p>
+                            </div>
+
+                            <!-- 2: Candidatos -->
+                            <div class="mb-3">
+                                <p class="voter-section-title">2: Candidatos</p>
+                                <ul class="list-group">
+                                    {% for cand in candidates %}
+                                        <li class="list-group-item">{{ cand }}</li>
+                                    {% endfor %}
+                                </ul>
+                            </div>
+
+                            <!-- 3: Seleccione su Voto -->
+                            <div class="mb-4">
+                                <label for="candidate" class="voter-section-title">3: Seleccione su Voto</label>
+                                <select id="candidate" name="candidate" class="form-select" required>
+                                    <option value="" disabled selected>Elija un candidato...</option>
+                                    {% for cand in candidates %}
+                                        <option value="{{ cand }}">{{ cand }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+
+                            <button type="submit" class="btn btn-primary btn-lg w-100">Encriptar, Firmar y OK</button>
+                        </form>
+                    {% endif %}
                 {% endif %}
             </div>
         </div>
+
     </div>
 </div>
 {% endblock %}

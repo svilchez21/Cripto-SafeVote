@@ -5,14 +5,15 @@ import os
 def init_databases():
     """Inicializa las 4 bases de datos SQLite requeridas con sus índices y tablas."""
 
-    # 1. Base de datos de Autenticación
+    # 1. Base de datos de Autenticación (incluye firma de la CA sobre la fila del admin)
     with sqlite3.connect("auth.db") as conn_auth:
         conn_auth.execute("""
         CREATE TABLE IF NOT EXISTS users (
             username TEXT PRIMARY KEY, 
             salt_login TEXT NOT NULL,   -- Sal aleatoria de 16 bytes codificada en hexadecimal (única por usuario)
             kdf_hash TEXT NOT NULL,     -- KDF(salt_login||password)
-            rol TEXT NOT NULL           -- "votante" o "admin"      ASK: Esto debemos protegerlo de alguna manera? Para que nadie que robe la bd se pueda hacer pasar por admin?
+            rol TEXT NOT NULL ,         -- "votante" o "admin"      Nota: Para que nadie con acceso a la bd se pueda hacer pasar por admin incluimos la firma
+            row_signature TEXT
         );
         """)
         conn_auth.execute("CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);")
@@ -35,19 +36,44 @@ def init_databases():
             INSERT OR IGNORE INTO election_config (key, value) 
             VALUES ('election_round', '1')
         """)
-        
+        conn_cfg.execute("""
+            INSERT OR IGNORE INTO election_config (key, value)
+            VALUES ('election_active', '0')
+        """)
+        conn_cfg.execute("""
+            INSERT OR IGNORE INTO election_config (key, value)
+            VALUES ('election_title', '')
+        """)
+        conn_cfg.execute("""
+            INSERT OR IGNORE INTO election_config (key, value)
+            VALUES ('candidates', '[]')
+        """)
+        # INTEGRIDAD RONDA Y CANDIDATOS: Registro donde se almacena la firma del admin sobre election_round + election_title + candidates
+        conn_cfg.execute("""
+            INSERT OR IGNORE INTO election_config (key, value)
+            VALUES ('election_signature', '')
+        """)
 
-    # 3. Base de datos de Claves Públicas
+    # 3. Base de datos de de Certificados X.509 (ie certs con Claves Públicas) y revocaciones 
     with sqlite3.connect("public_keys.db") as conn_pub:
         conn_pub.execute("""
         CREATE TABLE IF NOT EXISTS user_public_keys (
             username TEXT PRIMARY KEY, 
-            public_key_pem TEXT NOT NULL,   -- Clave pública serializada en texto plano ("-----BEGIN PUBLIC KEY-----")
+            cert_pem TEXT NOT NULL,         -- Clave pública serializada en texto plano ("-----BEGIN PUBLIC KEY-----")
+            serial_number TEXT NOT NULL,    -- numero serial del certificado
             algorithm TEXT NOT NULL,        -- Algoritmo asimétrico utilizado (Ej: "RSA-2048")
             FOREIGN KEY (username) REFERENCES users(username)
         );
         """)
         conn_pub.execute("CREATE INDEX IF NOT EXISTS idx_pubkeys_user ON user_public_keys(username);")
+       
+        # Simulamos una CRL simplificada
+        conn_pub.execute("""
+        CREATE TABLE IF NOT EXISTS revoked_certificates (
+            serial_number TEXT PRIMARY KEY,
+            revoked_at TEXT NOT NULL
+        );
+        """)
 
     # 4. Base de datos de Claves Privadas
     with sqlite3.connect("private_keys.db") as conn_priv:
@@ -65,7 +91,6 @@ def init_databases():
     with sqlite3.connect("votes.db") as conn_votes:
         conn_votes.execute("""
         CREATE TABLE IF NOT EXISTS user_encrypted_votes_signed_votes (
-            -- Nota: para evitar replay attacks en que un atacante pueda usar un voto cifrado antiguo (ej de otras rondas de votación), al cifrar se incluye un timestamp. El admin deberá comprobar que no han transcurrido más de 5min.
             username TEXT PRIMARY KEY,             -- Votante (garantiza un único voto por usuario). 
             encrypted_vote TEXT NOT NULL,          -- E_k(voto)
             vote_signature TEXT NOT NULL,          -- Firma_votante(E_k(voto))

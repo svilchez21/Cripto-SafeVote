@@ -6,6 +6,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa, padding
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography import x509
 
 ITERATIONS = 600_000  # Estándar OWASP para PBKDF2-HMAC-SHA256 (evitar ataques fuerza bruta)
 DATE_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"  # Formato estándar para fecha, horas, minutos y segundos
@@ -83,6 +84,7 @@ def generate_rsa_keypair(user_password: str):
     Genera un par de claves RSA (2048 bits) y exporta la privada cifrada con la contraseña.
     Usamos los valores de public_exponent y key_size recomendados por la librería cryptography
     """
+    # TODO tal vez tenga que modificar aqui
     private_key = rsa.generate_private_key(
         public_exponent=65537,
         key_size=2048 
@@ -96,27 +98,39 @@ def generate_rsa_keypair(user_password: str):
     ).decode('utf-8')
 
     # Serializar clave privada cifrada PEM
+    # Nota importante: La seguridad de este cifrado depende de la robustez de la contraseña del usuario, por ello le exijimos que sea de al menos al menos 8 caracteres, mayúscula, número y símbolo
     pem_private_encrypted = private_key.private_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PrivateFormat.PKCS8,
         encryption_algorithm=serialization.BestAvailableEncryption(
-            user_password.encode('utf-8')) # cifra usando la contraseña del usuario mediante el algoritmo cifrado recomendado por defecto en la librería (Actualmente es AES con derivación de clave segura como PBKDF2/scrypt)
+            user_password.encode('utf-8')) # cifra usando la contraseña del usuario mediante el algoritmo cifrado recomendado por defecto en la librería (Actualmente es AES con derivación de clave segura como PBKDF2)
+            # Deriva una clave para el cifrado para el modo de op aes-256-cbc a partir de user_password con PBKDF2
+            # cifra y serializa en formato PEM (que conserva el valor del IV a usar)
     ).decode('utf-8')
 
     return private_key, pem_public, pem_private_encrypted
 
 
-def load_private_key_from_pem(pem_data: str, user_password: str):
+def load_private_key_from_pem(pem_data: str, user_password: str):  
     """Carga y descifra la clave privada desde PEM."""
     return serialization.load_pem_private_key(
         pem_data.encode('utf-8'),
         password=user_password.encode('utf-8')
     )
 
-
-def load_public_key_from_pem(pem_data: str):
+# TODO CHEQUEAR SI ESTO SIGO USANDOLO 
+def load_public_key_from_pem(pem_data: str):  
     """Carga la clave pública desde PEM."""
     return serialization.load_pem_public_key(pem_data.encode('utf-8'))
+
+def load_cert_from_pem(cert_pem: str) -> x509.Certificate:
+    """Carga un certificado X.509 desde formato PEM."""
+    return x509.load_pem_x509_certificate(cert_pem.encode("utf-8"))
+
+
+def extract_public_key_from_cert(cert: x509.Certificate):
+    """Extrae la clave pública contenida en un certificado X.509."""
+    return cert.public_key()
 
 
 def encrypt_vote(vote_text: str, admin_public_key_pem: str, voter_private_key,
@@ -152,7 +166,10 @@ def encrypt_vote(vote_text: str, admin_public_key_pem: str, voter_private_key,
     encrypted_vote_payload = nonce + ciphertext_vote
 
     # 3. Cifrar clave de sesión con clave pública del admin (RSA-OAEP)
-    admin_pub_key = load_public_key_from_pem(admin_public_key_pem)
+    if isinstance(admin_public_key_pem, str):
+        admin_pub_key = load_public_key_from_pem(admin_public_key_pem)
+    else:
+        admin_pub_key = admin_public_key_pem
     encrypted_session_key = admin_pub_key.encrypt(
         session_key,
         padding.OAEP(
@@ -270,6 +287,58 @@ def verify_session_key_signature(voter_pub_key, encrypted_session_key_b64: str,
             padding.PSS(mgf=padding.MGF1(hashes.SHA256()),
                         salt_length=padding.PSS.MAX_LENGTH),
             hashes.SHA256()
+        )
+        return True
+    except Exception:
+        return False
+
+# INTEGRIDAD RONDA Y CANDIDATOS: Firma ronda, título y candidatos con la clave privada del admin
+def sign_election_config(
+    election_round: str,
+    election_title: str,
+    candidates_json: str,
+    admin_private_key,
+) -> str:
+    """
+    Firma con RSA-PSS (SHA-256) y la clave privada del admin los datos públicos de la ronda
+    (ronda, título y lista JSON de candidatos) para garantizar su integridad.
+    """
+    payload = f"{election_round}|{election_title}|{candidates_json}".encode("utf-8")
+    signature = admin_private_key.sign(
+        payload,
+        padding.PSS(
+            mgf=padding.MGF1(hashes.SHA256()),
+            salt_length=padding.PSS.MAX_LENGTH,
+        ),
+        hashes.SHA256(),
+    )
+    return signature.hex()
+
+
+# INTEGRIDAD RONDA Y CANDIDATOS: Verifica la firma con la clave pública extraída del certificado del admin
+def verify_election_config(
+    election_round: str,
+    election_title: str,
+    candidates_json: str,
+    signature_hex: str | None,
+    admin_public_key,
+) -> bool:
+    """
+    Verifica con la clave pública del admin (extraída de su certificado X.509) que el nombre de
+    la ronda y los candidatos no fueron alterados en config.db.
+    """
+    if not signature_hex:
+        return False
+    try:
+        payload = f"{election_round}|{election_title}|{candidates_json}".encode("utf-8")
+        admin_public_key.verify(
+            bytes.fromhex(signature_hex),
+            payload,
+            padding.PSS(
+                mgf=padding.MGF1(hashes.SHA256()),
+                salt_length=padding.PSS.MAX_LENGTH,
+            ),
+            hashes.SHA256(),
         )
         return True
     except Exception:
