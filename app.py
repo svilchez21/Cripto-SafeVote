@@ -615,19 +615,19 @@ def admin_dashboard():
                     # 4. Con la clave pública del votante ya conocida
                     # .. 4.1 Verificar firma del votante sobre la clave de sesión cifrada
                     if not verify_session_key_signature(
-                        voter_pub_key,
-                        encrypted_session_key_b64,
-                        session_key_signature_b64
+                            voter_pub_key,
+                            encrypted_session_key_b64,
+                            session_key_signature_b64
                     ):
-                        raise Exception("Firma de clave de sesión inválida")
+                        raise ValueError("Firma de clave de sesión inválida")
 
                     # .. 4.2 Verificar firma del votante sobre el voto cifrado
                     if not verify_voter_signature(
-                        voter_pub_key,
-                        encrypted_vote_b64,
-                        vote_signature_b64
+                            voter_pub_key,
+                            encrypted_vote_b64,
+                            vote_signature_b64
                     ):
-                        raise Exception("Firma de voto inválida")
+                        raise ValueError("Firma de voto inválida")
 
                     # 6. Descifrar voto (validando la ronda mediante el AAD)
                     decrypted_vote = decrypt_vote(
