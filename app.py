@@ -38,7 +38,7 @@ from crypto_utils import (  # Importa las funciones criptográficas de apoyo (
 
 app = Flask(__name__)  # Crea la instancia principal del servidor web Flask.
 
-# TODO chequear que esto es verdad?
+
 # secret_key se usa para tomar el HMAC de la cookie de un usuario. garantiza que el usuario
 # no pueda manipular el contenido de la sesión (por ejemplo, cambiar su rol de "votante" a
 # "admin" en el navegador) porque, si lo hace, la firma matemática dejará de ser válida y
@@ -64,7 +64,8 @@ def get_election_state() -> dict:
     """
     Lee toda la configuración de config.db y, si la ronda está activa, 
     1. comprueba el certificado de firma del admin y 
-    2. Posteriormente con esa clave pública, comprueba la firma RSA sobre (election_round, election_title, candidates) para garantizar su integridad.
+    2. Posteriormente con esa clave pública, comprueba la firma RSA sobre 
+    (election_round, election_title, candidates) para garantizar su integridad.
     """
     with sqlite3.connect("config.db") as conn:
         cur = conn.cursor()
@@ -97,7 +98,9 @@ def get_election_state() -> dict:
             "sig_status": "Sin ronda activa",
         }
 
-    # Caso 2: Hay una ronda marcada como activa -> Validamos certificado y Verificamos la firma de la ronda
+    # Caso 2: Hay una ronda marcada como activa -> 
+    # Primero, Validamos certificado del admin (y extraemos su clave pub) 
+    # Después, Verificamos la firma sobre (election_round, election_title, candidates)
     try:
         revoked_serials = get_revoked_serials()
         with sqlite3.connect("public_keys.db") as conn_pub:
@@ -209,7 +212,10 @@ def seed_default_users():
             print(
                 "[LOG] Usuario administrador y su certificado X.509 creados con éxito.")
 
-# Se ejecuta al arrancar para rellenar la base de datos con el administrador si está vacía.
+# Si auth.db está vacía, seed_default_users() crea automáticamente el usuario admin con la 
+# contraseña definida en  ADMIN_PASSWORD (en nuestro caso "Ad67c. 2-vF4 lkDt7 w#FbD").
+# genera su par RSA-2048, emite su certificado X.509 (habilitado tanto para firma y cifrado de claves)
+# y la CA raiz firma la fila del admin en auth.db para que ningun atacante se pueda hacer pasar por admin.
 seed_default_users()  
 
 
@@ -372,6 +378,11 @@ def voter_dashboard():
     # El proceso de emisión del voto (al pulsar el botón):
     if 'username' in session and session.get('rol') == 'votante':
         username = session['username']
+
+        # 0. Primero el votante debe tener la garantía de que la ronda está activa y la firma por 
+        # parte del admin a (numero de ronda || titlo de votacion || candidatos) ha sido verificada.
+        # Solo así tiene la certeza de que ningun mitm ha cambiado el nombre de la votación o los 
+        # candidatos o su orden.
         election = get_election_state()
 
         # Verificar si el usuario ya ha emitido su voto (garantiza un único voto)
@@ -382,8 +393,6 @@ def voter_dashboard():
                 (username,))
             already_voted = cursor.fetchone() is not None
 
-        # 0. Primero debemos garantizar al votante que
-        # la ronda está activa y la firma por parte del admin a (numero de ronda + titlo de votacion + candidatos), ha sido verificada
         if request.method == 'POST' and election["active"] and not already_voted:
             candidate = request.form.get('candidate', '').strip()
             if candidate not in election["candidates"]:

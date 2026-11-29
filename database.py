@@ -61,8 +61,7 @@ def init_databases():
             username TEXT PRIMARY KEY, 
             cert_pem TEXT NOT NULL,         -- Clave pública serializada en texto plano ("-----BEGIN PUBLIC KEY-----")
             serial_number TEXT NOT NULL,    -- numero serial del certificado
-            algorithm TEXT NOT NULL,        -- Algoritmo asimétrico utilizado (Ej: "RSA-2048")
-            FOREIGN KEY (username) REFERENCES users(username)
+            algorithm TEXT NOT NULL        -- Algoritmo asimétrico utilizado (Ej: "RSA-2048")
         );
         """)
         conn_pub.execute("CREATE INDEX IF NOT EXISTS idx_pubkeys_user ON user_public_keys(username);")
@@ -81,8 +80,7 @@ def init_databases():
         CREATE TABLE IF NOT EXISTS user_private_keys (
             username TEXT PRIMARY KEY,
             encrypted_private_key_pem TEXT NOT NULL,    -- Clave privada cifrada serializada ("-----BEGIN ENCRYPTED PRIVATE KEY-----")
-            algorithm TEXT NOT NULL,                    -- Algoritmo asimétrico utilizado (Ej: "RSA-2048")
-            FOREIGN KEY (username) REFERENCES users(username)
+            algorithm TEXT NOT NULL                    -- Algoritmo asimétrico utilizado (Ej: "RSA-2048")
         );
         """)
         conn_priv.execute("CREATE INDEX IF NOT EXISTS idx_privkeys_user ON user_private_keys(username);")
@@ -96,8 +94,7 @@ def init_databases():
             vote_signature TEXT NOT NULL,          -- Firma_votante(E_k(voto))
             encrypted_session_key TEXT NOT NULL,   -- E_kpubadmin(k)
             session_key_signature TEXT NOT NULL,   -- Firma_votante(E_kpubadmin(k))
-            aad TEXT NOT NULL,                     -- Guardamos el AAD en texto plano aquí. De formato: round_<election_round><current_time_str>
-            FOREIGN KEY (username) REFERENCES users(username)
+            aad TEXT NOT NULL                     -- Guardamos el AAD en texto plano aquí. De formato: round_<election_round><current_time_str>
         );
         """)
 

@@ -25,6 +25,7 @@ def get_or_create_root_ca(ca_passphrase: bytes):
 
     if os.path.exists(CA_KEY_PATH) and os.path.exists(CA_CERT_PATH):
         with open(CA_KEY_PATH, "rb") as f:
+            # Si el CA de la raiz ya existe, lo cargamos y desciframos con ca_passphrase 
             ca_private_key = serialization.load_pem_private_key(
                 f.read(),
                 password=ca_passphrase,
@@ -33,6 +34,7 @@ def get_or_create_root_ca(ca_passphrase: bytes):
             ca_cert = x509.load_pem_x509_certificate(f.read())
         return ca_private_key, ca_cert
 
+    # Si el CA de la raiz no existe, lo creamos 
     # 1. Generar par de claves RSA-2048 para la CA raíz
     ca_private_key = rsa.generate_private_key(
         public_exponent=65537,
@@ -76,7 +78,7 @@ def get_or_create_root_ca(ca_passphrase: bytes):
             key_encipherment=False,
             data_encipherment=False,
             key_agreement=False,
-            key_cert_sign=True, # la raiz firmará certificados de votantes y admin
+            key_cert_sign=True, # la raiz firmará certificados de votantes, admin y el suyo propio
             crl_sign=True,      # y puede firmar una Certificate Revocation List
             encipher_only=False,
             decipher_only=False,
@@ -86,7 +88,7 @@ def get_or_create_root_ca(ca_passphrase: bytes):
     
     # 4. Serializar y guardar clave privada (cifrada si se aporta passphrase) y certificado PEM
     enc_alg = (
-        serialization.BestAvailableEncryption(ca_passphrase)
+        serialization.BestAvailableEncryption(ca_passphrase) # Cifra usando BestAvailableEncryption usando como clave ca_passphrase
         if ca_passphrase
         else serialization.NoEncryption()
     )
@@ -245,7 +247,7 @@ def validate_voter_certificate(
 ) -> tuple[bool, str]:
     """
     Valida un certificado X.509 de votante en el orden exacto:
-    1) Firma usando la clave pública de la raíz
+    1) Firma usando la clave pública de la raíz (en quien confía)
     2) Comprobar que la identidad del certificado es de la persona que queremos
     3) Comprobar que el certificado tiene validez actualmente
     4) Comprobar que el certificado no está revocado
@@ -253,7 +255,7 @@ def validate_voter_certificate(
     6) Comprobar la certificate chain (la raíz)
     7) Comprobar que los usos en el certificado incluyen firma 
     """
-    # 1) Verificar firma usando la clave pública de la raíz
+    # 1) Verificar firma usando la clave pública del emisor 
     try:
         ca_cert.public_key().verify(
             cert.signature,
@@ -294,15 +296,25 @@ def validate_voter_certificate(
         return False, "Certificado inválido: el CN no está contenido en el SAN"
 
     # 6) Comprobar la certificate chain (la raíz)
+    # Asumimos que la raíz es un certificado de confianza tanto del votante como del admin,
+    # es decir, viene preinstalado en el navegador, por ello es suficiente comprobar la firma
     if cert.issuer != ca_cert.subject:
         return False, "Certificado inválido: el emisor no coincide con la CA raíz"
     try:
+        # Comprobamos que la raíz es autofirmada, la firma es válida y esta efectivamente autorizadas como CA
+        if ca_cert.issuer != ca_cert.subject:
+            return False, "Certificado inválido: la CA raíz no es autofirmada"
         ca_cert.public_key().verify(
-            cert.signature,
-            cert.tbs_certificate_bytes,
+            ca_cert.signature,
+            ca_cert.tbs_certificate_bytes,
             padding.PKCS1v15(),
-            cert.signature_hash_algorithm,
+            ca_cert.signature_hash_algorithm,
         )
+        ca_bc = ca_cert.extensions.get_extension_for_oid(
+            ExtensionOID.BASIC_CONSTRAINTS
+        ).value
+        if not ca_bc.ca:
+            return False, "Certificado inválido: el emisor no tiene permisos de CA"
     except Exception:
         return False, "Certificado inválido: cadena de certificación rota frente a la raíz"
 
@@ -378,12 +390,20 @@ def validate_admin_certificate(
     if cert.issuer != ca_cert.subject:
         return False, "Certificado inválido: el emisor no coincide con la CA raíz"
     try:
+        # Comprobamos que la raíz es autofirmada, la firma es válida y esta efectivamente autorizadas como CA
+        if ca_cert.issuer != ca_cert.subject:
+            return False, "Certificado inválido: la CA raíz no es autofirmada"
         ca_cert.public_key().verify(
-            cert.signature,
-            cert.tbs_certificate_bytes,
+            ca_cert.signature,
+            ca_cert.tbs_certificate_bytes,
             padding.PKCS1v15(),
-            cert.signature_hash_algorithm,
+            ca_cert.signature_hash_algorithm,
         )
+        ca_bc = ca_cert.extensions.get_extension_for_oid(
+            ExtensionOID.BASIC_CONSTRAINTS
+        ).value
+        if not ca_bc.ca:
+            return False, "Certificado inválido: el emisor no tiene permisos de CA"
     except Exception:
         return False, "Certificado inválido: cadena de certificación rota frente a la raíz"
 

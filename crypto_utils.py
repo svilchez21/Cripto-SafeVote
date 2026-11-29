@@ -84,14 +84,15 @@ def generate_rsa_keypair(user_password: str):
     Genera un par de claves RSA (2048 bits) y exporta la privada cifrada con la contraseña.
     Usamos los valores de public_exponent y key_size recomendados por la librería cryptography
     """
-    # TODO tal vez tenga que modificar aqui
+    
     private_key = rsa.generate_private_key(
-        public_exponent=65537,
+        # Parámtros recomendados por cryptography
+        public_exponent=65537, 
         key_size=2048 
     )
     public_key = private_key.public_key() # Derivar la clave pública asociada
 
-    # Serializar clave pública PEM # ASK ahora mismo serializamos con PEM publico y privado.. y lo guardamos en la bd en vez de en un archivo es esto correcto o deben guardarse en algun tipo especifico?
+    # Serializar clave pública PEM 
     pem_public = public_key.public_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PublicFormat.SubjectPublicKeyInfo
@@ -173,9 +174,10 @@ def encrypt_vote(vote_text: str, admin_public_key_pem: str, voter_private_key,
     encrypted_session_key = admin_pub_key.encrypt(
         session_key,
         padding.OAEP(
-            mgf=padding.MGF1(algorithm=hashes.SHA256()),
-            algorithm=hashes.SHA256(),
-            label=None
+            # Parámetros recomendados por Cryptogrpahy
+            mgf=padding.MGF1(algorithm=hashes.SHA256()), # MGF función de generación de máscara
+            algorithm=hashes.SHA256(), # Hash que utilizará OAEP
+            label=None # etiqueta opcional
         )
     )
 
@@ -214,8 +216,6 @@ def decrypt_vote(encrypted_vote_b64: str, encrypted_session_key_b64: str,
     """
     1. Descifra la clave de sesión usando la clave privada del admin, extrae el nonce y el ciphertext del voto.
     2. Descifra el voto validando el AAD (ronda electoral) para evitar ataques de repetición de elecciones pasadas.
-    Concretamente, validamos que el voto se haya emitido en la ronda correcta. Esto es una decisión
-    que hemos tomado como protección frente a Replay Attacks. Nuestra aplicación está diseñada para votacioens in situ.
     """
     # 1. Protección contra Replay Attacks entre distintas elecciones (validación de ronda).
     # Nota: Un replay attack en una mismas ronda no es técnicamente posible puesto que la base de datos emplea el username como Primary Key

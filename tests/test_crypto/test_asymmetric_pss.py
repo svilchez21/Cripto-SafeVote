@@ -11,6 +11,8 @@ from crypto_utils import (
     verify_election_config,
     load_public_key_from_pem,
     load_private_key_from_pem,
+    verify_voter_signature,
+    verify_session_key_signature,
 )
 
 
@@ -25,30 +27,25 @@ class TestAsymmetricPSSAndOAEP(unittest.TestCase):
 
     def test_rsa_signature_and_tamper_detection(self):
         """Prueba la generación de firmas RSA-PSS y demuestra que la verificación falla ante manipulación de datos."""
-        enc_vote, v_sig, _, _, _ = encrypt_vote(
+        enc_vote, v_sig, enc_skey, sk_sig, _ = encrypt_vote(
             "candidato A", self.admin_pub_pem, self.voter_priv, election_round=1
         )
 
-        v_sig_bytes = base64.b64decode(v_sig)
-        enc_vote_bytes = base64.b64decode(enc_vote)
-
         # 1. Verificación legítima exitosa (si falla lanza InvalidSignature)
-        self.voter_pub_key.verify(
-            v_sig_bytes,
-            enc_vote_bytes,
-            padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.MAX_LENGTH),
-            hashes.SHA256(),
+        self.assertTrue(
+            verify_voter_signature(self.voter_pub_key, enc_vote, v_sig)
+        )
+        self.assertTrue(
+            verify_session_key_signature(self.voter_pub_key, enc_skey, sk_sig)
         )
 
-        # 2. Alteración del voto cifrado para forzar el fallo seguro
-        manipulated_vote_bytes = enc_vote_bytes[:-1] + b"\x00"
-        with self.assertRaises(InvalidSignature):
-            self.voter_pub_key.verify(
-                v_sig_bytes,
-                manipulated_vote_bytes,
-                padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.MAX_LENGTH),
-                hashes.SHA256(),
-            )
+        # 2. Alteración de 1 byte en el voto cifrado para forzar el rechazo (False)
+        raw_vote = bytearray(base64.b64decode(enc_vote))
+        raw_vote[-1] ^= 0xFF
+        manipulated_enc_vote = base64.b64encode(raw_vote).decode("utf-8")
+        self.assertFalse(
+            verify_voter_signature(self.voter_pub_key, manipulated_enc_vote, v_sig)
+        )
 
     def test_mutation_encrypted_session_key(self):
         """MUTACIÓN: Invertir 1 byte en la clave de sesión cifrada (RSA-OAEP) debe hacer fallar el descifrado."""
@@ -64,7 +61,12 @@ class TestAsymmetricPSSAndOAEP(unittest.TestCase):
             decrypt_vote(enc_vote, mutated_skey, aad, self.admin_priv, current_round="1")
 
     def test_negative_election_config_tampered(self):
-        """PRUEBA NEGATIVA: Alterar los candidatos en config.db hace fallar la verificación de la ronda."""
+        """
+        PRUEBA NEGATIVA: Alterar los candidatos en config.db hace fallar la verificación de la ronda.
+        Firma una lista de candidatos válida con la clave privada del administrador y después verifica 
+        qué ocurre si alguien modifica el nombre de un candidato en config.db ("Atacante Hacked"), 
+        comprobando que verify_election_config() devuelve False.        
+        """
         original_candidates = '["Candidato A", "Candidato B"]'
         signature = sign_election_config("1", "Elecciones 2026", original_candidates, self.admin_priv)
 
@@ -74,7 +76,11 @@ class TestAsymmetricPSSAndOAEP(unittest.TestCase):
         self.assertFalse(is_valid)
 
     def test_addition_candidate_injection_in_config(self):
-        """ADICIÓN: Añadir candidatos no autorizados a la lista de la BD invalida la firma de la ronda."""
+        """
+        ADICIÓN: Añadir candidatos no autorizados a la lista de la BD invalida la firma de la ronda.
+        test_addition_candidate_injection_in_config: Firma una configuración legítima y comprueba que
+        añadir un candidato no autorizado a la lista invalida la firma (self.assertFalse(is_valid)
+        """
         original_candidates = '["Candidato A", "Candidato B"]'
         signature = sign_election_config("1", "Elecciones 2026", original_candidates, self.admin_priv)
 
@@ -93,20 +99,17 @@ class TestAsymmetricPSSAndOAEP(unittest.TestCase):
         _, voter_b_pub_pem, _ = generate_rsa_keypair("VoterBPass123!")
         voter_b_pub_key = load_public_key_from_pem(voter_b_pub_pem)
 
-        enc_vote, v_sig_a, _, _, _ = encrypt_vote(
+        enc_vote, v_sig_a, enc_skey, sk_sig_a, _ = encrypt_vote(
             "Candidato A", self.admin_pub_pem, self.voter_priv, election_round=1
         )
 
-        v_sig_bytes = base64.b64decode(v_sig_a)
-        enc_vote_bytes = base64.b64decode(enc_vote)
-
-        with self.assertRaises(InvalidSignature):
-            voter_b_pub_key.verify(
-                v_sig_bytes,
-                enc_vote_bytes,
-                padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.MAX_LENGTH),
-                hashes.SHA256(),
-            )
+        # Ambas firmas de Votante A deben ser rechazadas al verificarlas con la clave pública de Votante B
+        self.assertFalse(
+            verify_voter_signature(voter_b_pub_key, enc_vote, v_sig_a)
+        )
+        self.assertFalse(
+            verify_session_key_signature(voter_b_pub_key, enc_skey, sk_sig_a)
+        )
 
 
 if __name__ == "__main__":
