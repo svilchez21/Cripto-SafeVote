@@ -10,3 +10,4 @@ for db in db_files:
     if os.path.exists(db):
         os.remove(db)
         print(f" -> {db} eliminado.")
+init_databases()

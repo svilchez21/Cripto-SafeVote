@@ -8,6 +8,27 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography import x509
 
+# Códigos de color ANSI para la terminal
+COLOR_BLUE = "\033[94m"
+COLOR_GREEN = "\033[92m"
+COLOR_YELLOW = "\033[93m"
+COLOR_CYAN = "\033[96m"
+COLOR_RESET = "\033[0m"
+
+
+def log_crypto_event(categoria: str, etiqueta: str, valor: bytes | str):
+    """Muestra un log criptográfico formateado con color en la terminal."""
+    if isinstance(valor, bytes):
+        val_str = base64.b64encode(valor).decode("utf-8")
+    else:
+        val_str = str(valor)
+    # Truncar valores muy largos para legibilidad en pantalla (ej. certificados o firmas)
+    print(
+        f"{COLOR_CYAN}[CRYPTO-LOG]{COLOR_RESET} "
+        f"{COLOR_YELLOW}[{categoria}]{COLOR_RESET} "
+        f"{etiqueta}: {COLOR_GREEN}{val_str}{COLOR_RESET}"
+    )
+
 ITERATIONS = 600_000  # Estándar OWASP para PBKDF2-HMAC-SHA256 (evitar ataques fuerza bruta)
 DATE_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"  # Formato estándar para fecha, horas, minutos y segundos
 
@@ -32,7 +53,7 @@ def hash_password(password: str, salt: bytes) -> str:
     Args:
         password: Contraseña en texto plano elegida por el votante.
         salt: Bytes aleatorios únicos generados para este usuario (evita tablas arcoíris y
-              asegura que dos contraseñas iguales produzcan hashes distintos).
+                asegura que dos contraseñas iguales produzcan hashes distintos).
     Returns:
         str: Hash derivado de 32 bytes codificado en Base64, listo para guardarse en la BD.
     """
@@ -112,17 +133,17 @@ def generate_rsa_keypair(user_password: str):
     return private_key, pem_public, pem_private_encrypted
 
 
-def load_private_key_from_pem(pem_data: str, user_password: str):  
+def load_private_key_from_pem(pem_data: str, user_password: str):
     """Carga y descifra la clave privada desde PEM."""
     return serialization.load_pem_private_key(
-        pem_data.encode('utf-8'),
-        password=user_password.encode('utf-8')
+        pem_data.encode("utf-8"),
+        password=user_password.encode("utf-8"),
     )
 
-# TODO CHEQUEAR SI ESTO SIGO USANDOLO 
-def load_public_key_from_pem(pem_data: str):  
+def load_public_key_from_pem(pem_data: str):
     """Carga la clave pública desde PEM."""
-    return serialization.load_pem_public_key(pem_data.encode('utf-8'))
+    return serialization.load_pem_public_key(pem_data.encode("utf-8"))
+
 
 def load_cert_from_pem(cert_pem: str) -> x509.Certificate:
     """Carga un certificado X.509 desde formato PEM."""
@@ -202,11 +223,27 @@ def encrypt_vote(vote_text: str, admin_public_key_pem: str, voter_private_key,
         hashes.SHA256()
     )
 
+    # 5. Codificar los paquetes binarios en Base64 para almacenamiento en SQLite
+    encrypted_vote_b64 = base64.b64encode(encrypted_vote_payload).decode('utf-8')
+    vote_signature_b64 = base64.b64encode(vote_signature).decode('utf-8')
+    encrypted_session_key_b64 = base64.b64encode(encrypted_session_key).decode('utf-8')
+    session_key_signature_b64 = base64.b64encode(session_key_signature).decode('utf-8')
+
+    # --- LOGS EN TERMINAL ---
+    log_crypto_event("AES-256-GCM", "Clave de sesión efímera (256b)", session_key)
+    log_crypto_event("AES-256-GCM", "Nonce / IV (96b)", nonce)
+    log_crypto_event("AES-256-GCM", "AAD (Ronda|Timestamp)", aad_string)
+    log_crypto_event("AES-256-GCM", "Voto cifrado + Tag (Base64)", encrypted_vote_b64)
+    log_crypto_event("RSA-OAEP", "Clave de sesión cifrada (Base64)", encrypted_session_key_b64)
+    log_crypto_event("RSA-PSS", "Firma voto cifrado (Base64)", vote_signature_b64)
+    log_crypto_event("RSA-PSS", "Firma clave de sesión (Base64)", session_key_signature_b64)
+    print(f"{COLOR_GREEN}[✓] Voto cifrado (AES-256-GCM + RSA-OAEP) y firmado (RSA-PSS){COLOR_RESET}")
+
     return (
-        base64.b64encode(encrypted_vote_payload).decode('utf-8'),
-        base64.b64encode(vote_signature).decode('utf-8'),
-        base64.b64encode(encrypted_session_key).decode('utf-8'),
-        base64.b64encode(session_key_signature).decode('utf-8'),
+        encrypted_vote_b64,
+        vote_signature_b64,
+        encrypted_session_key_b64,
+        session_key_signature_b64,
         aad_string
     )
 
@@ -250,13 +287,23 @@ def decrypt_vote(encrypted_vote_b64: str, encrypted_session_key_b64: str,
     aesgcm = AESGCM(session_key)
     try:
         decrypted_data = aesgcm.decrypt(nonce, ciphertext, aad)
-        return decrypted_data.decode('utf-8')
     except Exception:
         raise ValueError("Firma inválida al verificar o datos AAD manipulados")
 
+    # --- LOGS EN TERMINAL ---
+    log_crypto_event("RSA-OAEP", "Clave de sesión recuperada (256b)", session_key)
+    log_crypto_event("AES-256-GCM", "Nonce verificado (96b)", nonce)
+    log_crypto_event("AES-256-GCM", "AAD autenticado", aad_read)
+    print(f"{COLOR_GREEN}[✓] Integridad AEAD (AES-256-GCM) y ronda verificadas{COLOR_RESET}")
+    
+    return decrypted_data.decode('utf-8')
 
-def verify_voter_signature(voter_pub_key, encrypted_vote_b64: str,
-                           vote_signature_b64: str) -> bool:
+
+def verify_voter_signature(
+    voter_pub_key,
+    encrypted_vote_b64: str,
+    vote_signature_b64: str,
+) -> bool:
     """Verifica la firma digital RSA-PSS del voto cifrado."""
     try:
         enc_vote_bytes = base64.b64decode(encrypted_vote_b64)
@@ -265,17 +312,23 @@ def verify_voter_signature(voter_pub_key, encrypted_vote_b64: str,
         voter_pub_key.verify(
             v_sig_bytes,
             enc_vote_bytes,
-            padding.PSS(mgf=padding.MGF1(hashes.SHA256()),
-                        salt_length=padding.PSS.MAX_LENGTH),
-            hashes.SHA256()
+            padding.PSS(
+                mgf=padding.MGF1(hashes.SHA256()),
+                salt_length=padding.PSS.MAX_LENGTH,
+            ),
+            hashes.SHA256(),
         )
+        log_crypto_event("RSA-PSS", "Firma del voto verificada", v_sig_bytes)
         return True
     except Exception:
         return False
 
 
-def verify_session_key_signature(voter_pub_key, encrypted_session_key_b64: str,
-                                 session_key_signature_b64: str) -> bool:
+def verify_session_key_signature(
+    voter_pub_key,
+    encrypted_session_key_b64: str,
+    session_key_signature_b64: str,
+) -> bool:
     """Verifica la firma digital RSA-PSS de la clave de sesión cifrada."""
     try:
         enc_skey_bytes = base64.b64decode(encrypted_session_key_b64)
@@ -284,13 +337,17 @@ def verify_session_key_signature(voter_pub_key, encrypted_session_key_b64: str,
         voter_pub_key.verify(
             sk_sig_bytes,
             enc_skey_bytes,
-            padding.PSS(mgf=padding.MGF1(hashes.SHA256()),
-                        salt_length=padding.PSS.MAX_LENGTH),
-            hashes.SHA256()
+            padding.PSS(
+                mgf=padding.MGF1(hashes.SHA256()),
+                salt_length=padding.PSS.MAX_LENGTH,
+            ),
+            hashes.SHA256(),
         )
+        log_crypto_event("RSA-PSS", "Firma clave de sesión verificada", sk_sig_bytes)
         return True
     except Exception:
         return False
+
 
 # INTEGRIDAD RONDA Y CANDIDATOS: Firma ronda, título y candidatos con la clave privada del admin
 def sign_election_config(
@@ -312,7 +369,9 @@ def sign_election_config(
         ),
         hashes.SHA256(),
     )
-    return signature.hex()
+    sig_hex = signature.hex()
+    log_crypto_event("RSA-PSS", "Firma convocatoria electoral", sig_hex)
+    return sig_hex
 
 
 # INTEGRIDAD RONDA Y CANDIDATOS: Verifica la firma con la clave pública extraída del certificado del admin

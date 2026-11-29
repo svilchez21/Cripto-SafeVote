@@ -8,6 +8,8 @@ from cryptography.x509.oid import NameOID, ExtensionOID
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa, padding
 
+from crypto_utils import log_crypto_event
+
 PKI_DIR = "pki"
 CA_KEY_PATH = os.path.join(PKI_DIR, "ca_private_key.pem")
 CA_CERT_PATH = os.path.join(PKI_DIR, "ca_cert.pem")
@@ -142,6 +144,7 @@ def issue_user_certificate_pem(
             encipher_only=False,
             decipher_only=False,
         )
+        key_usage_desc = "Firma Digital + Cifrado de Clave/Datos (Admin)"
     else:
         # El certificado de cada votante solo permite verificar firmas digitales (Firma_votante(...))
         key_usage = x509.KeyUsage(
@@ -155,6 +158,7 @@ def issue_user_certificate_pem(
             encipher_only=False,
             decipher_only=False,
         )
+        key_usage_desc = "Solo Firma Digital (Votante)"
 
     # Construir certificado de entidad final (ca=False) firmado por la CA raíz
     cert = x509.CertificateBuilder().subject_name(
@@ -171,14 +175,33 @@ def issue_user_certificate_pem(
         now + timedelta(days=days_valid)
     ).add_extension(
         # ca=False impide que este usuario actúe como CA y firme certificados a terceros
-        x509.BasicConstraints(ca=False, path_length=None), critical=True 
+        x509.BasicConstraints(ca=False, path_length=None), critical=True
     ).add_extension(
         # Incluimos el username en SubjectAlternativeName (SAN) para cumplir el requisito de validación
         x509.SubjectAlternativeName([x509.DNSName(username)]), critical=False
     ).add_extension(
         key_usage, critical=True
     ).sign(ca_private_key, hashes.SHA256())
-    
+
+    # Log: muestra el número de serie aleatorio único asignado al nuevo certificado en formato hexadecimal
+    log_crypto_event("X.509 PKI", "Número de Serie", hex(serial_num))
+    # Log: muestra el titular del certificado (Common Name) junto con el rol asignado en la aplicación
+    log_crypto_event("X.509 PKI", "Titular (CN) y Rol", f"{cert.subject.rfc4514_string()} | Rol: {role}")
+    # Log: muestra la identidad de la Root CA local que emite y avala este certificado
+    log_crypto_event("X.509 PKI", "Emisor (Root CA)", cert.issuer.rfc4514_string())
+    # Log: muestra el periodo de validez (inicio y caducidad en UTC) durante el cual el certificado será aceptado
+    log_crypto_event(
+        "X.509 PKI",
+        "Periodo de Validez (UTC)",
+        f"{cert.not_valid_before_utc.isoformat()} -> {cert.not_valid_after_utc.isoformat()}",
+    )
+    # Log: muestra las operaciones criptográficas autorizadas en la extensión KeyUsage según el rol
+    log_crypto_event("X.509 PKI", "Usos de Clave (KeyUsage)", key_usage_desc)
+    # Log: muestra la firma digital que acaba de generar la clave privada de la Root CA sobre este certificado
+    log_crypto_event("X.509 PKI", "Firma de la Root CA", cert.signature)
+
+    # Log: imprime en consola (en verde) la confirmación de que el certificado X.509 se ha emitido y firmado correctamente
+    print(f"\033[92m[✓] Certificado X.509 v3 emitido y firmado por la Root CA para '{username}' (rol: {role})\033[0m")
 
     cert_pem = cert.public_bytes(serialization.Encoding.PEM).decode("utf-8")
     return cert_pem, str(serial_num)
@@ -255,7 +278,15 @@ def validate_voter_certificate(
     6) Comprobar la certificate chain (la raíz)
     7) Comprobar que los usos en el certificado incluyen firma 
     """
-    # 1) Verificar firma usando la clave pública del emisor 
+    # Log: muestra el número de serie único del certificado X.509 en hexadecimal (usado para identificarlo y verificar revocaciones)
+    log_crypto_event("X.509 PKI", "Validando Numero de Serie del certificado",
+                     hex(cert.serial_number))
+    # Log: muestra los datos del titular del certificado (incluyendo su Common Name / usuario) en formato estándar RFC 4514
+    log_crypto_event("X.509 PKI", "Sujeto (CN)", cert.subject.rfc4514_string())
+    # Log: muestra la firma digital que la Root CA estampó sobre el certificado para demostrar su autenticidad
+    log_crypto_event("X.509 PKI", "Firma Digital Certificado", cert.signature)
+
+    # 1) Verificar firma usando la clave pública de la raíz
     try:
         ca_cert.public_key().verify(
             cert.signature,
@@ -318,7 +349,7 @@ def validate_voter_certificate(
     except Exception:
         return False, "Certificado inválido: cadena de certificación rota frente a la raíz"
 
-    # 7) Comprobar que los usos en el certificado incluyen firma 
+    # 7) Comprobar que los usos en el certificado incluyen firma
     try:
         ku = cert.extensions.get_extension_for_oid(ExtensionOID.KEY_USAGE).value
     except x509.ExtensionNotFound:
@@ -327,6 +358,8 @@ def validate_voter_certificate(
     if not ku.digital_signature:
         return False, "Certificado inválido: el uso de clave no incluye firma digital"
 
+    # Log: imprime en consola (en verde) la confirmación de que el certificado superó las 7 validaciones PKI contra la Root CA
+    print("\033[92m[✓] Certificado X.509 verificado con éxito contra la Root CA\033[0m")
 
     return True, "Certificado válido"
 
