@@ -25,7 +25,7 @@ from crypto_utils import (  # Importa las funciones criptográficas de apoyo (
     verify_password,
     generate_rsa_keypair,
     load_private_key_from_pem,
-    #load_public_key_from_pem,
+    # load_public_key_from_pem,
     load_cert_from_pem,
     extract_public_key_from_cert,
     encrypt_vote,
@@ -49,8 +49,10 @@ app.secret_key = os.urandom(24)
 
 # Inicializar bases de datos al arrancar la app
 init_databases()  # garantiza que bases de datos SQLite y sus tablas estén creadas
-CA_PASSPHRASE = os.environ.get("CA_PASSPHRASE", "cjn2. DejHdf23 !v#klk 54Rh!").encode("utf-8")
+CA_PASSPHRASE = os.environ.get("CA_PASSPHRASE",
+                               "cjn2. DejHdf23 !v#klk 54Rh!").encode("utf-8")
 CA_PRIVATE_KEY, CA_CERT = get_or_create_root_ca(CA_PASSPHRASE)
+
 
 def get_revoked_serials() -> set[str]:
     """ Se conecta a public_keys.db para consultar los certificados revocados"""
@@ -170,7 +172,6 @@ def seed_default_users():
     with sqlite3.connect("auth.db") as conn_auth, \
             sqlite3.connect("public_keys.db") as conn_pub, \
             sqlite3.connect("private_keys.db") as conn_priv:
-
         cursor = conn_auth.cursor()
         cursor.execute("SELECT COUNT(*) FROM users")
         if cursor.fetchone()[0] == 0:
@@ -180,13 +181,16 @@ def seed_default_users():
             salt_admin = generate_salt()
             salt_admin_b64 = base64.b64encode(salt_admin).decode("utf-8")
             hash_adm = hash_password(admin_pwd, salt_admin)
-            admin_row_sig = sign_admin_row("admin", salt_admin_b64, hash_adm, "admin", CA_PRIVATE_KEY)
+            admin_row_sig = sign_admin_row("admin", salt_admin_b64, hash_adm,
+                                           "admin", CA_PRIVATE_KEY)
 
-            cursor.execute("INSERT INTO users (username, salt_login, kdf_hash, rol, row_signature) VALUES (?, ?, ?, ?, ?)",
-                           ("admin", salt_admin_b64, hash_adm, "admin", admin_row_sig),
-                        ) 
+            cursor.execute(
+                "INSERT INTO users (username, salt_login, kdf_hash, rol, row_signature) VALUES (?, ?, ?, ?, ?)",
+                ("admin", salt_admin_b64, hash_adm, "admin", admin_row_sig),
+                )
 
-            admin_private_key, _, admin_priv_pem = generate_rsa_keypair(admin_pwd)
+            admin_private_key, _, admin_priv_pem = generate_rsa_keypair(
+                admin_pwd)
             # Emitimos el certificado del administrador - Asumimos
             admin_cert_pem, admin_serial = issue_user_certificate_pem(
                 username="admin",
@@ -200,8 +204,9 @@ def seed_default_users():
                 "INSERT INTO user_public_keys (username, cert_pem, serial_number, algorithm) VALUES (?, ?, ?, ?)",
                 ("admin", admin_cert_pem, admin_serial, "RSA-2048"),
             )
-            conn_priv.execute("INSERT INTO user_private_keys (username, encrypted_private_key_pem, algorithm) VALUES (?, ?, ?)",
-                              ("admin", admin_priv_pem, "RSA-2048"))
+            conn_priv.execute(
+                "INSERT INTO user_private_keys (username, encrypted_private_key_pem, algorithm) VALUES (?, ?, ?)",
+                ("admin", admin_priv_pem, "RSA-2048"))
 
             conn_auth.commit()
             conn_pub.commit()
@@ -209,8 +214,9 @@ def seed_default_users():
             print(
                 "[LOG] Usuario administrador y su certificado X.509 creados con éxito.")
 
+
 # Se ejecuta al arrancar para rellenar la base de datos con el administrador si está vacía.
-seed_default_users()  
+seed_default_users()
 
 
 def is_verified_admin_user(username: str) -> bool:
@@ -234,7 +240,8 @@ def is_verified_admin_user(username: str) -> bool:
 @app.route('/')  # Captura llegada a la raíz de la web
 def index():
     if 'username' in session:
-        return redirect(url_for('admin_dashboard' if session['rol'] == 'admin' else 'voter_dashboard'))
+        return redirect(url_for('admin_dashboard' if session[
+                                                         'rol'] == 'admin' else 'voter_dashboard'))
     return redirect(url_for('login'))
 
 
@@ -262,18 +269,21 @@ def login():
             #  base de datos y sea el admin legítimo
             rol_real = row[2]
             if rol_real == "admin" and not verify_admin_row(
-                username, row[0], row[1], rol_real, row[3], CA_CERT
+                    username, row[0], row[1], rol_real, row[3], CA_CERT
             ):
-                flash("Integridad del registro de administrador comprometida.", "danger")
+                flash("Integridad del registro de administrador comprometida.",
+                      "danger")
                 return render_template("login.html")
 
             session['username'] = username
             session['rol'] = row[2]
             session[
                 'password'] = password  # Almacenado en sesión para descifrar la clave privada en memoria
-            print(f"[LOG] Autenticación exitosa para el usuario: {username} (Rol: {row[2]})")
+            print(
+                f"[LOG] Autenticación exitosa para el usuario: {username} (Rol: {row[2]})")
             flash("Inicio de sesión exitoso.", "success")
-            return redirect(url_for('admin_dashboard' if row[2] == 'admin' else 'voter_dashboard'))
+            return redirect(url_for(
+                'admin_dashboard' if row[2] == 'admin' else 'voter_dashboard'))
         else:
             print(f"[LOG] Falla de autenticación para el usuario: {username}")
             flash("Credenciales incorrectas. Autenticación fallida.", "danger")
@@ -315,11 +325,18 @@ def register():
                 "danger")
             return redirect(url_for('register'))
 
+        # Log: marca el inicio del alta criptográfica de un nuevo votante (KDF, par RSA-2048 y emisión de certificado X.509)
+        print(
+            f"\n\033[94m========== [REGISTRO DE VOTANTE INICIADO: {username}] ==========\033[0m")
+
         with sqlite3.connect("auth.db") as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT username FROM users WHERE username = ?",
                            (username,))
             if cursor.fetchone():
+                # Log: indica que el registro se detuvo porque el correo ya existía en auth.db
+                print(
+                    f"\033[91m========== [REGISTRO CANCELADO: {username} YA EXISTE] ==========\033[0m\n")
                 flash("El nombre de usuario ya existe.", "danger")
                 return redirect(url_for('register'))
 
@@ -327,13 +344,14 @@ def register():
             kdf_h = hash_password(password, salt)
             cursor.execute(
                 "INSERT INTO users (username, salt_login, kdf_hash, rol, row_signature) VALUES (?, ?, ?, ?, ?)",
-                (username, base64.b64encode(salt).decode("utf-8"), kdf_h, "votante", None),
+                (username, base64.b64encode(salt).decode("utf-8"), kdf_h,
+                 "votante", None),
             )
             conn.commit()
 
         # Generar claves RSA y guardar en sus respectivas bases de datos
         priv_key, pub_pem, priv_pem = generate_rsa_keypair(password)
-        # Emitimos su certificado
+        # Emitimos su certificado (los logs intermedios de ca_utils se imprimirán aquí)
         cert_pem, serial_num = issue_user_certificate_pem(
             username=username,
             user_public_key=priv_key.public_key(),
@@ -355,7 +373,13 @@ def register():
             )
             conn_priv.commit()
 
-        flash("Registro exitoso y certificado X.509 emitido. Ahora puede iniciar sesión.", "success")
+        # Log: confirma que el usuario, sus claves RSA y su certificado X.509 se guardaron en las bases de datos
+        print(
+            f"\033[94m========== [VOTANTE REGISTRADO Y CERTIFICADO GUARDADO: {username}] ==========\033[0m\n")
+
+        flash(
+            "Registro exitoso y certificado X.509 emitido. Ahora puede iniciar sesión.",
+            "success")
         return redirect(url_for('login'))
 
     return render_template('register.html')
@@ -384,11 +408,16 @@ def voter_dashboard():
 
         # 0. Primero debemos garantizar al votante que
         # la ronda está activa y la firma por parte del admin a (numero de ronda + titlo de votacion + candidatos), ha sido verificada
-        if request.method == 'POST' and election["active"] and not already_voted:
+        if request.method == 'POST' and election[
+            "active"] and not already_voted:
             candidate = request.form.get('candidate', '').strip()
             if candidate not in election["candidates"]:
                 flash("Candidato no válido para la ronda actual.", "danger")
                 return redirect(url_for('voter_dashboard'))
+
+            # Log: marca el inicio de la transacción de emisión de voto para delimitar los logs criptográficos intermedios
+            print(
+                f"\n\033[94m========== [EMISIÓN DE VOTO INICIADA: {username}] ==========\033[0m")
 
             try:
                 revoked_serials = get_revoked_serials()
@@ -402,10 +431,11 @@ def voter_dashboard():
                     )
                     admin_cert_row = cur_pub.fetchone()
                     if not admin_cert_row:
-                        raise Exception("No se encontró el certificado X.509 del administrador")
+                        raise Exception(
+                            "No se encontró el certificado X.509 del administrador")
                 admin_cert = load_cert_from_pem(admin_cert_row[0])
                 # Usamos validate_admin_certificate con expected_usage="encryption" para cifrar la clave de sesión
-                admin_cert_ok, admin_cert_msg = validate_admin_certificate( 
+                admin_cert_ok, admin_cert_msg = validate_admin_certificate(
                     cert=admin_cert,
                     expected_username="admin",
                     ca_cert=CA_CERT,
@@ -416,8 +446,7 @@ def voter_dashboard():
                     raise Exception(admin_cert_msg)
 
                 admin_pub_key = extract_public_key_from_cert(admin_cert)
-                
-                
+
                 # 2. Obtener y descifrar la clave privada del votante en memoria usando la contraseña de sesión.
                 with sqlite3.connect("private_keys.db") as conn_priv:
                     cur_priv = conn_priv.cursor()
@@ -436,7 +465,8 @@ def voter_dashboard():
                 #   3.1 Se cifran:
                 #       - La clave de de sesión de forma asimétrica con la clave pública del admin (RSA-OAEP)
                 #       - El voto con clave de sesión simétrica.
-                #   3.2 Firma digitalmente tanto el voto cifrado como la clave de sesión cifrada utilizando 
+                #   3.2 Firma digitalmente tanto el voto cifrado como la clave de sesión cifrada utilizando
+                # (las funciones de crypto_utils imprimirán los logs intermedios aquí)
                 enc_vote, v_sig, enc_skey, sk_sig, aad = encrypt_vote(
                     candidate, admin_pub_key, voter_private_key,
                     current_election_round
@@ -451,10 +481,19 @@ def voter_dashboard():
                     """, (username, enc_vote, v_sig, enc_skey, sk_sig, aad))
                     conn_v.commit()
 
-                flash("¡Voto encriptado, firmado y emitido correctamente!", "success")
+                # Log: marca el cierre exitoso de la transacción tras almacenar el voto cifrado y firmado en votes.db
+                print(
+                    f"\033[94m========== [VOTO GUARDADO EN VOTES.DB EXITOSAMENTE] ==========\033[0m\n")
+
+                flash("¡Voto encriptado, firmado y emitido correctamente!",
+                      "success")
                 return redirect(url_for('voter_dashboard'))
             except Exception as e:
-                flash(f"Error criptográfico al emitir el voto: {str(e)}", "danger")
+                # Log: indica en rojo que la emisión del voto falló por un error criptográfico o de validación PKI
+                print(
+                    f"\033[91m========== [ERROR AL EMITIR VOTO ({username}): {str(e)}] ==========\033[0m\n")
+                flash(f"Error criptográfico al emitir el voto: {str(e)}",
+                      "danger")
 
         return render_template(
             'voter_dashboard.html',
@@ -480,7 +519,9 @@ def admin_dashboard():
     """
     if 'username' in session and session.get('rol') == 'admin':
         if not is_verified_admin_user(session["username"]):
-            flash("Acceso denegado: la firma de la CA sobre la fila del admin no es válida.", "danger")
+            flash(
+                "Acceso denegado: la firma de la CA sobre la fila del admin no es válida.",
+                "danger")
             return redirect(url_for("logout"))
 
         election = get_election_state()
@@ -490,15 +531,24 @@ def admin_dashboard():
                 title = request.form.get('election_title', '').strip()
                 raw_candidates = request.form.getlist('candidates[]')
                 # Filtramos vacíos y duplicados conservando el orden
-                candidates = list(dict.fromkeys(c.strip() for c in raw_candidates if c.strip()))
+                candidates = list(dict.fromkeys(
+                    c.strip() for c in raw_candidates if c.strip()))
 
                 if not title:
-                    flash("Debe introducir el nombre de la ronda de votación.", "danger")
-                    return render_template('admin_dashboard.html', election_active=False)
+                    flash("Debe introducir el nombre de la ronda de votación.",
+                          "danger")
+                    return render_template('admin_dashboard.html',
+                                           election_active=False)
 
                 if len(candidates) < 2:
-                    flash("Debe introducir al menos 2 candidatos distintos.", "danger")
-                    return render_template('admin_dashboard.html', election_active=False)
+                    flash("Debe introducir al menos 2 candidatos distintos.",
+                          "danger")
+                    return render_template('admin_dashboard.html',
+                                           election_active=False)
+
+                # Log: marca el inicio de la configuración y firma digital de una nueva ronda electoral por el admin
+                print(
+                    f"\n\033[94m========== [ACTIVACIÓN DE RONDA #{election['round']} INICIADA: «{title}»] ==========\033[0m")
 
                 candidates_json = json.dumps(candidates, ensure_ascii=False)
 
@@ -509,10 +559,13 @@ def admin_dashboard():
                         "SELECT encrypted_private_key_pem FROM user_private_keys WHERE username = 'admin'"
                     )
                     admin_priv_pem = cur_priv.fetchone()[0]
-                admin_private_key = load_private_key_from_pem(admin_priv_pem, session['password'])
+                admin_private_key = load_private_key_from_pem(admin_priv_pem,
+                                                              session[
+                                                                  'password'])
 
                 election_sig = sign_election_config(
-                    election["round"], title, candidates_json, admin_private_key
+                    election["round"], title, candidates_json,
+                    admin_private_key
                 )
 
                 # Guardamos título, candidatos, firma y activamos la ronda
@@ -534,11 +587,16 @@ def admin_dashboard():
                     )
                     conn_cfg.commit()
 
-                flash(f"Ronda «{title}» iniciada y firmada correctamente.", "success")
-                # TODO Añadir en log!
+                # Log: confirma que la nueva ronda ha sido firmada por el admin y guardada en config.db
+                print(
+                    f"\033[94m========== [RONDA #{election['round']} FIRMADA Y ACTIVADA EN CONFIG.DB] ==========\033[0m\n")
+
+                flash(f"Ronda «{title}» iniciada y firmada correctamente.",
+                      "success")
                 return redirect(url_for('admin_dashboard'))
 
-            return render_template('admin_dashboard.html', election_active=False)
+            return render_template('admin_dashboard.html',
+                                   election_active=False)
 
         # B. Si ya hay ronda activa...
         votes_processed = []
@@ -569,8 +627,16 @@ def admin_dashboard():
                 """)
                 rows = cur_v.fetchall()
 
+            # Log: marca el inicio del escrutinio (validación X.509, verificación de firmas RSA-PSS y descifrado AES-GCM)
+            print(
+                f"\n\033[94m========== [RECUENTO DE VOTOS INICIADO | RONDA #{current_round} ({len(rows)} votos)] ==========\033[0m")
+
             for row in rows:
                 voter_name, encrypted_vote_b64, vote_signature_b64, encrypted_session_key_b64, session_key_signature_b64, aad_str = row
+
+                # Log: separa visualmente en consola las validaciones PKI y el descifrado de cada votante
+                print(
+                    f"\033[96m--- Procesando voto de: {voter_name} ---\033[0m")
 
                 # Extraer el timestamp del AAD para que admin lo pueda revisar
                 try:
@@ -585,10 +651,10 @@ def admin_dashboard():
 
                 try:
                     # 3. Para cada voto registrado..  # TODO ACTUALIZAR ESTE COMENTARIO!
-                    #   3.1 Recupera la clave pública del votante correspondiente. 
-                    #   3.2 y verifica las firmas digitales de la clave de sesión cifrada y del voto cifrado. 
+                    #   3.1 Recupera la clave pública del votante correspondiente.
+                    #   3.2 y verifica las firmas digitales de la clave de sesión cifrada y del voto cifrado.
                     #       - Si la firma es falsa o ha sido alterada, la verificación lanza una excepción (Firma inválida al verificar).
-                    
+
                     with sqlite3.connect("public_keys.db") as conn_pub:
                         cur_pub = conn_pub.cursor()
                         cur_pub.execute(
@@ -596,10 +662,11 @@ def admin_dashboard():
                             (voter_name,),
                         )
                         pub_row = cur_pub.fetchone()
-                    if not  pub_row:
-                        raise ValueError("Certificado X.509 no encontrado para el votante")
+                    if not pub_row:
+                        raise ValueError(
+                            "Certificado X.509 no encontrado para el votante")
 
-                    # Validamos el certificado del votante, si es válido usamos su clave pública para descifrar el voto
+                    # Validamos el certificado del votante (los logs PKI de ca_utils se imprimirán aquí)
                     voter_cert = load_cert_from_pem(pub_row[0])
                     algorithm = pub_row[1]
                     cert_valid, cert_reason = validate_voter_certificate(
@@ -648,7 +715,7 @@ def admin_dashboard():
                 except Exception:
                     status_message = "Firma inválida al verificar"
 
-                # LOG DE AUDITORÍA EN CONSOLA 
+                # LOG DE AUDITORÍA EN CONSOLA
                 print(
                     f"[AUDIT] Voto de {voter_name} verificado | Algoritmo: AES-256-GCM + {algorithm} | Estado: {status_message}")
 
@@ -661,7 +728,14 @@ def admin_dashboard():
                     "timestamp": vote_timestamp,
                 })
 
+            # Log: marca el final del recuento de votos para la ronda actual
+            print(
+                f"\033[94m========== [RECUENTO DE VOTOS FINALIZADO | RONDA #{current_round}] ==========\033[0m\n")
+
         except Exception as e:
+            # Log: muestra en rojo un error global durante el procesamiento del recuento en el panel de administración
+            print(
+                f"\033[91m========== [ERROR EN RECUENTO DE VOTOS: {str(e)}] ==========\033[0m\n")
             flash(
                 f"Error procesando los votos en el panel de administración: {str(e)}",
                 "danger")
@@ -684,15 +758,20 @@ def admin_dashboard():
 def new_election_process():
     """
     Ruta exclusiva del administrador para inicair una nueva ronda de votación:
-    Cierra la ronda activa, 
+    Cierra la ronda activa,
     1. incrementa election_round para evitar replay attacks,
     2. limpia los datos y la firma de la ronda anterior en config.db, vacía votes.db
     3. y redirige a /admin para que vuelva a aparecer el formulario de configuración.
     """
     if 'username' in session and session.get('rol') == 'admin':
         if not is_verified_admin_user(session["username"]):
-            flash("Acceso no autorizado: firma de fila de admin inválida.", "danger")
+            flash("Acceso no autorizado: firma de fila de admin inválida.",
+                  "danger")
             return redirect(url_for("logout"))
+
+        # Log: marca el inicio del cierre de ronda, incremento de election_round y limpieza de urnas
+        print(
+            f"\n\033[94m========== [CIERRE DE RONDA Y REINICIO ELECTORAL INICIADO] ==========\033[0m")
 
         # 1. Actualizar config.db: incrementar ronda, desactivar votación y limpiar título, candidatos y firma
         with sqlite3.connect("config.db") as conn_cfg:
@@ -727,6 +806,10 @@ def new_election_process():
         with sqlite3.connect("votes.db") as conn_v:
             conn_v.execute("DELETE FROM user_encrypted_votes_signed_votes")
             conn_v.commit()
+
+        # Log: confirma que election_round se ha incrementado en config.db y que votes.db ha sido vaciada
+        print(
+            f"\033[94m========== [RONDA CERRADA Y VOTES.DB VACIADA EXITOSAMENTE] ==========\033[0m\n")
 
         flash(
             "Se ha cerrado la ronda anterior y vaciado las urnas. Configure la nueva votación.",
